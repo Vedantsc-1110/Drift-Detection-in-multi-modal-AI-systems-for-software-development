@@ -11,8 +11,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from contextgraph.prob import prompts  # noqa: E402
-from contextgraph.prob.client import OllamaClient, StubClient  # noqa: E402
-from contextgraph.prob.propose import collect_example_services, propose  # noqa: E402
+from contextgraph.prob.client import OllamaClient, StubClient  # noqa: E402, F401 (compatibility)
+from contextgraph.prob.corroboration import load_evidence, load_legacy_evidence  # noqa: E402
+from contextgraph.prob.router import Router  # noqa: E402
+from contextgraph.prob.propose import collect_example_services, propose, propose_result  # noqa: E402
 from contextgraph.prob.review import (  # noqa: E402
     auto_reject_duplicates,
     deterministic_triples,
@@ -25,14 +27,15 @@ from contextgraph.prob.review import (  # noqa: E402
 def main(argv=None):
     import argparse
 
-    parser = argparse.ArgumentParser(description="Probabilistic extraction layer (Ollama; never touches deterministic outputs).")
+    parser = argparse.ArgumentParser(description="Probabilistic extraction with Groq and a configurable Ollama fallback.")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("propose")
     p.add_argument("--facts", required=True)
     p.add_argument("--source", required=True, help="Single controlled source file (repo-relative).")
     p.add_argument("--out", required=True)
-    p.add_argument("--model", default="qwen2.5:1.5b")
+    p.add_argument("--model", help="Override OLLAMA_MODEL for this run.")
+    p.add_argument("--evidence-dir", help="Directory containing deterministic contract Turtle outputs.")
     p.add_argument("--stub", action="store_true", help="Use labeled stub client (tests/demos).")
     p.add_argument("--stub-response", default="[]")
     p.add_argument("--stub-response-file", default="")
@@ -57,15 +60,16 @@ def main(argv=None):
             return 2
         if args.stub:
             canned = Path(args.stub_response_file).read_text(encoding="utf-8") if args.stub_response_file else args.stub_response
-            client, model_name = StubClient(canned), StubClient.name
+            client = Router(StubClient(canned))
         else:
-            client, model_name = OllamaClient(args.model), "ollama:" + args.model
-            if not client.ping():
-                print("ollama not reachable at %s (is `ollama serve` running? `ollama pull %s`?)" % (client.host, args.model))
-                return 3
-        found, errors = propose(client, services, model_name)
-        for e in errors:
-            print("dropped:", e)
+            client = Router.from_env(ollama_model=args.model)
+        evidence = load_evidence(args.evidence_dir) if args.evidence_dir else None
+        evidence = load_legacy_evidence(facts, evidence)
+        found, response = propose_result(client, services, deterministic=evidence)
+        for error in response["errors"]:
+            print("diagnostic:", error, file=sys.stderr)
+        if not response["model"]:
+            return 3
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         save_proposals(args.out, found)
         print("services: %d proposals: %d prompt: %s" % (len(services), len(found), prompts.PROMPT_VERSION))

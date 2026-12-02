@@ -16,30 +16,41 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import posixpath
+from collections import Counter
 from pathlib import Path
 
 from . import EXTRACTOR_NAME, EXTRACTOR_VERSION
-from .file_scanner import scan
+from .facts import base_prov, make_fact, uri
+from .file_scanner import scan_paths
 from .parsers import airflow_dag, cicd_yaml, eca as eca_parser
 from .parsers import entity as entity_parser
-from .parsers import gradle_controller, java_ast
+from .parsers import component, freemarker, gradle_controller, java_ast
 from .parsers import service as service_parser
-from .provenance import ParseContext, artifact_for, parse_xml
+from .provenance import ParseContext, artifact_for, localname, parse_xml
 from .serializer import serialize
 from .triple_builder import GRAPH_AIRFLOW, GRAPH_CICD
 
-EXTENSIONS = (".xml", ".java", ".groovy", ".gradle", ".py", ".yml", ".yaml")
-
+EXTENSIONS = {".xml", ".java", ".groovy", ".gradle", ".py", ".yml", ".yaml", ".ftl", ".ftlh"}
+OFBIZ_MODULES = ("order", "accounting", "party")
 ARTIFACT_BY_ROLE = {
-    "component": "component-descriptor",
-    "service": "service-def",
-    "entity": "entity-model",
-    "eca": "eca-mixed",
-    "controller": "controller",
-    "gradle": "build-gradle",
-    "java": "java-source",
-    "airflow": "airflow-dag",
-    "cicd": "cicd-workflow",
+    "component": "component-descriptor", "service": "service-def",
+    "entity": "entity-model", "eca": "eca-mixed", "controller": "controller",
+    "servlet": "web-descriptor", "widget": "widget", "gradle": "build-gradle",
+    "java": "java-source", "groovy": "groovy-source", "template": "freemarker-template",
+    "airflow": "airflow-dag", "cicd": "cicd-workflow",
+}
+XML_PARSERS = {
+    "component": component.parse, "service": service_parser.parse,
+    "entity": entity_parser.parse, "eca": eca_parser.parse,
+    "controller": gradle_controller.parse_controller, "servlet": gradle_controller.parse_web_xml,
+    "widget": freemarker.parse_widget,
+}
+SOURCE_PARSERS = {
+    ".java": ("java", java_ast.parse), ".groovy": ("groovy", java_ast.parse),
+    ".ftl": ("template", freemarker.parse), ".ftlh": ("template", freemarker.parse),
+    ".py": ("airflow", airflow_dag.parse), ".gradle": ("gradle", gradle_controller.parse_gradle),
 }
 
 
@@ -48,124 +59,180 @@ def component_of(relpath: str) -> str:
     if "applications" in parts:
         idx = parts.index("applications")
         if idx + 1 < len(parts):
+            if parts[idx + 1] == "datamodel":
+                owner = parts[-1].split("-entitymodel.xml")[0]
+                if owner in OFBIZ_MODULES:
+                    return owner
             return parts[idx + 1]
     if "airflow" in parts:
-        return GRAPH_AIRFLOW.replace("urn:", "")
+        return GRAPH_AIRFLOW.removeprefix("urn:")
     if ".github" in parts or "cicd" in parts:
-        return GRAPH_CICD.replace("urn:", "")
+        return GRAPH_CICD.removeprefix("urn:")
+    if len(parts) == 1 and parts[-1].endswith(".gradle"):
+        return "ofbiz"
     return "code"
 
 
 def dispatch_xml(root_tag: str):
     return {
-        "services": "service",
-        "entitymodel": "entity",
-        "entity-eca": "eca",
-        "service-eca": "eca",
-        "site-conf": "controller",
-        "ofbiz-component": "component",
+        "services": "service", "entitymodel": "entity",
+        "entity-eca": "eca", "service-eca": "eca",
+        "site-conf": "controller", "ofbiz-component": "component", "web-app": "servlet",
+        "screens": "widget", "forms": "widget", "menus": "widget", "trees": "widget",
     }.get(root_tag)
 
 
+def _source_paths(root, out_dir, is_ofbiz):
+    if not is_ofbiz:
+        return sorted(path for path in root.rglob("*") if path.suffix.lower() in EXTENSIONS
+                      and path.is_file() and path.resolve().is_relative_to(root)
+                      and not path.resolve().is_relative_to(out_dir))
+    paths = []
+    for name in OFBIZ_MODULES:
+        module = root / "applications" / name
+        for path in module.rglob("*"):
+            suffix = path.suffix.lower()
+            if suffix == ".xml":
+                relative = path.relative_to(module)
+                if (relative.parts[0] not in {"servicedef", "entitydef", "testdef", "widget"}
+                        and path.name != "ofbiz-component.xml"
+                        and not (path.parent.name == "WEB-INF" and
+                                 (path.name == "web.xml" or path.name.endswith("controller.xml")))):
+                    continue
+            elif suffix not in {".java", ".groovy", ".ftl", ".ftlh", ".gradle"}:
+                continue
+            if path.is_file() and path.resolve().is_relative_to(root):
+                paths.append(path)
+    optional = [root / name for name in ("build.gradle", "dependencies.gradle")]
+    optional += [root / "applications/datamodel/entitydef" / f"{name}-entitymodel.xml"
+                 for name in OFBIZ_MODULES]
+    return sorted(set(paths) | {path for path in optional if path.is_file() and path.resolve().is_relative_to(root)})
+
+
+def _resolve_references(facts, candidates):
+    definitions = {}
+    templates = {}
+    for fact in facts:
+        kind, props = fact["kind"], fact["props"]
+        if kind in {"service", "entity", "view_entity"}:
+            definitions[kind, props["name"]] = fact["id"]
+        elif kind == "template":
+            templates[props["name"]] = fact["id"]
+
+    for ref in candidates:
+        predicate = ref["edge"]
+        if predicate == "param_mode_absent":
+            continue
+        kind, name = ref["to_kind"], ref["to_name"]
+        if kind == "template":
+            target = name.split("#", 1)[0]
+            if target.startswith("component://"):
+                component_name, _, relative = target.removeprefix("component://").partition("/")
+                target = next((prefix + "/" + relative for prefix in (
+                    f"applications/{component_name}", f"ofbiz/applications/{component_name}"
+                ) if prefix + "/" + relative in templates), "")
+            elif ref["via"] == "freemarker-directive":
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(ref["prov"]["file"]), target))
+            resolved = templates.get(target)
+        else:
+            resolved = definitions.get((kind, name))
+            if resolved is None and kind == "entity":
+                resolved = definitions.get(("view_entity", name))
+        prov = ref["prov"]
+        identity = uri("reference", prov["file"], str(prov["line"]), str(prov.get("column", "")),
+                       prov.get("xpath") or "", ref["from"], predicate, name)
+        facts.append(make_fact("edge", identity, {"predicate": predicate, "from": ref["from"],
+                                                  "to": resolved or name}, prov))
+
+
+def extract_source(root, path):
+    """Extract one file without resolving references or writing any output."""
+    rel = path.relative_to(root).as_posix()
+    suffix = path.suffix.lower()
+    tree = None
+    if suffix == ".xml":
+        tree = parse_xml(path)
+        role = dispatch_xml(localname(tree.getroot()))
+        if role is None:
+            return None
+        parse = XML_PARSERS[role]
+    elif suffix in (".yml", ".yaml"):
+        document = cicd_yaml.load_document(path)
+        if not (path.parent.name == "workflows" and path.parent.parent.name == ".github"
+                or cicd_yaml.is_workflow(document)):
+            return None
+        role = "cicd"
+    else:
+        role, parse = SOURCE_PARSERS[suffix]
+    artifact = artifact_for(root, path, ARTIFACT_BY_ROLE[role])
+    ctx = ParseContext(repo_root=root, repo_id=root.name, artifact=artifact, tree=tree)
+    ctx.component_name = component_of(rel)
+    if role == "cicd":
+        facts, references = cicd_yaml.parse(path, ctx, document=document)
+    else:
+        facts, references = parse(path, ctx)
+    if role == "component" or (role == "gradle" and facts):
+        module = ctx.component_name
+        prov = base_prov(ctx, tree.getroot(), "xml-attribute-read") if tree is not None else facts[0]["prov"]
+        facts.append(make_fact("module", uri("module", module), {"name": module}, prov))
+    return {"facts": facts, "references": references, "warnings": ctx.warnings,
+            "file": {"relpath": rel, "sha256": artifact.sha256, "role": role, "component": ctx.component_name}}
+
+
 def run(root, out_dir, generated_at: str = "") -> dict:
-    """Run the full pipeline; return the manifest dict (also written to disk)."""
-    from .parsers import component as component_parser
-
-    root, out_dir = Path(root), Path(out_dir)
+    """Rebuild the three contract graphs. OFBIZ_ROOT is used when root is omitted."""
+    from_env = root is None
+    configured = os.environ.get("OFBIZ_ROOT") if from_env else root
+    if not configured:
+        raise ValueError("provide --root or set OFBIZ_ROOT to an OFBiz checkout")
+    root, out_dir = Path(configured).expanduser().resolve(), Path(out_dir).expanduser().resolve()
+    if not root.is_dir():
+        raise ValueError(f"source directory does not exist or is not a directory: {root}")
+    is_ofbiz = (root / "applications").is_dir()
+    if is_ofbiz or from_env:
+        missing = [name for name in OFBIZ_MODULES if not (root / "applications" / name).is_dir()]
+        if missing:
+            raise ValueError(f"{root} must contain applications/ directories for {', '.join(missing)}")
+        if out_dir.is_relative_to(root):
+            raise ValueError("the output directory must be outside the OFBiz checkout")
+    paths = _source_paths(root, out_dir, is_ofbiz)
+    if not paths:
+        raise ValueError(f"no supported source files found in {root}")
     out_dir.mkdir(parents=True, exist_ok=True)
-    cache_path = out_dir / ".hash_cache.json"
-    changed = scan(root, EXTENSIONS, cache_path)
-    changed_set = {p.resolve() for p in changed}
+    changed = scan_paths(root, paths, out_dir / ".hash_cache.json")
 
-    parsers = {
-        "service": service_parser.parse,
-        "entity": entity_parser.parse,
-        "eca": eca_parser.parse,
-        "controller": gradle_controller.parse_controller,
-        "component": component_parser.parse,
-    }
-
-    files_meta, skipped, errors = [], [], []
-    facts = []
-    candidates = root.rglob("*")
-    paths = sorted(
-        (p for p in candidates if p.is_file() and p.suffix.lower() in {e.lower() for e in EXTENSIONS} and p.resolve() != cache_path.resolve()),
-        key=lambda p: p.as_posix(),
-    )
+    files_meta, skipped, errors, warnings = [], [], [], []
+    facts, candidates = [], []
     for path in paths:
         rel = path.relative_to(root).as_posix()
-        role, tree = None, None
         try:
-            suffix = path.suffix.lower()
-            if path.name == "build.gradle":
-                role = "gradle"
-            elif suffix in (".java", ".groovy"):
-                role = "java"
-            elif suffix == ".py":
-                role = "airflow"
-            elif suffix in (".yml", ".yaml"):
-                import yaml
-
-                data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-                role = "cicd" if isinstance(data, dict) and "jobs" in data else None
-                if role is None:
-                    skipped.append(rel)
-                    continue
-            elif suffix == ".xml":
-                tree = parse_xml(path)
-                from .provenance import localname
-
-                role = dispatch_xml(localname(tree.getroot()))
-                if role is None:
-                    skipped.append(rel)
-                    continue
-            if role == "gradle":
-                artifact = artifact_for(root, path, ARTIFACT_BY_ROLE[role])
-                ctx = ParseContext(repo_root=root, repo_id=root.name, artifact=artifact, tree=None)
-                ctx.component_name = component_of(rel)
-                new_facts, _ = gradle_controller.parse_gradle(path, ctx)
-            elif role == "java":
-                artifact = artifact_for(root, path, ARTIFACT_BY_ROLE[role])
-                ctx = ParseContext(repo_root=root, repo_id=root.name, artifact=artifact, tree=None)
-                ctx.component_name = component_of(rel)
-                new_facts, _ = java_ast.parse(path, ctx)
-            elif role == "airflow":
-                artifact = artifact_for(root, path, ARTIFACT_BY_ROLE[role])
-                ctx = ParseContext(repo_root=root, repo_id=root.name, artifact=artifact, tree=None)
-                ctx.component_name = component_of(rel)
-                new_facts, _ = airflow_dag.parse(path, ctx)
-            elif role == "cicd":
-                artifact = artifact_for(root, path, ARTIFACT_BY_ROLE[role])
-                ctx = ParseContext(repo_root=root, repo_id=root.name, artifact=artifact, tree=None)
-                ctx.component_name = component_of(rel)
-                new_facts, _ = cicd_yaml.parse(path, ctx)
-            else:
-                if tree is None:
-                    tree = parse_xml(path)
-                artifact = artifact_for(root, path, ARTIFACT_BY_ROLE[role])
-                ctx = ParseContext(repo_root=root, repo_id=root.name, artifact=artifact, tree=tree)
-                ctx.component_name = component_of(rel)
-                new_facts, _ = parsers[role](path, ctx)
-        except Exception as exc:  # noqa: BLE001 - record and continue deterministically
+            extracted = extract_source(root, path)
+        except (OSError, ValueError, ImportError, SyntaxError) as exc:
             errors.append({"file": rel, "error": str(exc)})
             continue
-        files_meta.append({"relpath": rel, "sha256": artifact.sha256, "role": role})
-        facts.extend(new_facts)
-
+        if extracted is None:
+            skipped.append(rel)
+            continue
+        facts.extend(extracted["facts"])
+        candidates.extend(extracted["references"])
+        warnings.extend({"file": rel, "warning": message} for message in extracted["warnings"])
+        files_meta.append(extracted["file"])
+    modules, unique = set(), []
+    for fact in facts:
+        if fact["kind"] == "module":
+            if fact["id"] in modules:
+                continue
+            modules.add(fact["id"])
+        unique.append(fact)
+    facts = unique
+    _resolve_references(facts, candidates)
     result = serialize(facts, root, out_dir, generated_at)
-    from collections import Counter
-
     manifest = {
-        "tool": EXTRACTOR_NAME,
-        "tool_version": EXTRACTOR_VERSION,
-        "root": root.as_posix(),
-        "generated_at": generated_at,
-        "files": sorted(files_meta, key=lambda f: f["relpath"]),
+        "tool": EXTRACTOR_NAME, "tool_version": EXTRACTOR_VERSION,
+        "root": root.as_posix(), "generated_at": generated_at, "files": files_meta,
         "counts": dict(Counter(f["kind"] for f in facts)),
-        "changed_since_cache": sorted(p.relative_to(root).as_posix() for p in changed if p.is_file()),
-        "changed_count": len(changed_set),
-        "skipped": sorted(skipped),
-        "errors": errors,
+        "changed_since_cache": [p.relative_to(root).as_posix() for p in changed],
+        "changed_count": len(changed), "skipped": skipped, "errors": errors, "warnings": warnings,
         "outputs": {name: info["triples"] for name, info in result.items()},
     }
     (out_dir / "contract-manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -259,28 +326,18 @@ def manual_inventory(fixture_root) -> list:
 
 
 def java_ast_method_marks(path: Path) -> list:
-    """Independent method inventory: tree-sitter method_declaration names.
-
-    Shares only the grammar (ground truth), not the extractor's fact logic.
-    """
-    from tree_sitter import Language, Parser
-    import tree_sitter_java
-
-    parser = Parser(Language(tree_sitter_java.language()))
+    """Count fixture method declarations using the appropriate language grammar."""
     source = path.read_bytes()
-    tree = parser.parse(source)
+    tree = java_ast.parse_tree(source, groovy=path.suffix == ".groovy")
+    agenda = [tree.root_node]
     names = []
-
-    def visit(node):
+    while agenda:
+        node = agenda.pop()
         if node.type == "method_declaration":
-            for child in node.named_children:
-                if child.type == "identifier":
-                    names.append(source[child.start_byte:child.end_byte].decode())
-                    break
-        for child in node.named_children:
-            visit(child)
-
-    visit(tree.root_node)
+            name = node.child_by_field_name("name")
+            if name is not None:
+                names.append(java_ast.node_text(source, name))
+        agenda.extend(reversed(node.named_children))
     return names
 
 
@@ -322,12 +379,17 @@ def write_run_report(manifest: dict, elapsed_s: float, coverage: list, spec: dic
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Part 1 contract pipeline (deterministic, offline).")
-    parser.add_argument("--root", required=True, help="Source tree to extract (read-only).")
+    parser.add_argument("--root", help="Source tree to extract (read-only). Defaults to OFBIZ_ROOT.")
     parser.add_argument("--out", required=True, help="Output directory for .ttl + manifest.")
     parser.add_argument("--generated-at", default="", help="ISO timestamp for prov:generatedAtTime (else omitted).")
     args = parser.parse_args(argv)
-    manifest = run(args.root, args.out, args.generated_at)
-    print("files: %d facts: %d errors: %d skipped: %d" % (len(manifest["files"]), sum(manifest["counts"].values()), len(manifest["errors"]), len(manifest["skipped"])))
+    try:
+        manifest = run(args.root, args.out, args.generated_at)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print("files: %d facts: %d errors: %d skipped: %d warnings: %d" % (
+        len(manifest["files"]), sum(manifest["counts"].values()), len(manifest["errors"]),
+        len(manifest["skipped"]), len(manifest["warnings"])))
     for name, triples in manifest["outputs"].items():
         print("%s: %d triples" % (name, triples))
     return 0 if not manifest["errors"] else 1

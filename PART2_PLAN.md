@@ -20,9 +20,9 @@ Hard rules:
   ctx:extractedBy, ctx:supportType where applicable, PROV-O provenance
   (prov:wasGeneratedBy, prov:hadPrimarySource, ctx:sourceLocation,
   prov:generatedAtTime) per CONTRACT.md §5.
-- Corroboration rule (Algorithm 2 "Response Validation"): LLM claim matching a
-  deterministic fact → confidence boosted to 0.95+; uncorroborated → clamps
-  LLM raw confidence into the 0.70–0.85 band (not a calibrated probability).
+- See the [current provider architecture and scoring policy](docs/probabilistic-layer.md).
+  The 0.95+ confidence target below is a historical research target and requires
+  an independent empirical validation run.
 - LLM calls MUST be mockable: all unit tests run without network/keys
   (fixtures of recorded LLM JSON responses). Live Groq/Ollama calls happen only
   in integration tasks.
@@ -70,15 +70,13 @@ enterprise-context-graph/
 - Goal: Cross-reference LLM claims with deterministic facts (Alg. 2).
 - Inputs: fixture Stage-1 .ttl (hand-made, CONTRACT.md-compliant, e.g.
   ctx:findOrders a ctx:Service ...); fixture LLM claims.
-- Steps: `src/contextgraph/prob/corroboration.py`: for each claim, check for a matching
-  deterministic triple (e.g. LLM "OrderService depends on ProductService" +
-  matching tree-sitter import → corroborated → 0.95+). Uncorroborated → raw
-  LLM confidence, kept within 0.70–0.85. Assign support types for documents:
-  DIRECT / INDIRECT / SYNTHETIC / UNRESOLVED (§7.2 2.2).
-- Output: scored, typed claims.
-- TEST GATE: `pytest tests/test_corroboration.py` — corroborated claim ≥0.95;
-  uncorroborated claim in 0.70–0.85; each support type assigned correctly on
-  fixture sentences.
+- Steps: `src/contextgraph/prob/corroboration.py` resolves canonical terms,
+  checks assertion or dependency witnesses and preserves their provenance.
+  See the [current confidence policy](docs/probabilistic-layer.md#evidence-and-scoring-policy).
+- Output: scored, typed claims with raw and adjusted scores, deterministic
+  evidence, corroboration status and provider provenance.
+- TEST GATE: `pytest tests/test_corroboration.py` exercises direct, partial,
+  absent and conflicting evidence, incorrect identities and duplicate claims.
 - DONE CRITERIA: green.
 
 ## TASK 2.4 — Code semantic extractor (§7.2 2.1)
@@ -95,7 +93,7 @@ enterprise-context-graph/
 - Output: Named Graph <urn:ofbiz_semantic> triples.
 - TEST GATE: `pytest tests/test_code_semantic.py` (mocked LLM) — example fact
   ctx:OrderModule ctx:businessPurpose "..." with extractedBy "llama-3.3-70b"
-  and confidence in range appears; corroborated dependency claim ≥0.95.
+  and confidence in range appears; direct evidence adjusts confidence under the documented policy.
 - DONE CRITERIA: green.
 
 ## TASK 2.5 — Synthetic document processor (§7.2 2.2)

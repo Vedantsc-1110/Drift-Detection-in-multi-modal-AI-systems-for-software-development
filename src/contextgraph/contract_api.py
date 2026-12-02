@@ -1,9 +1,4 @@
-"""Contract SPARQL API (§4.1): FastAPI over a ContractStore (PART3 Task 3.6).
-
-Six predefined GET endpoints and a local SPARQL query endpoint accompany the
-graph explorer. Run ``python serve_contract_api.py --demo`` from the project
-directory, or instantiate create_app(store) in tests with TestClient.
-"""
+"""FastAPI graph explorer, predefined queries, and context monitoring."""
 
 from __future__ import annotations
 
@@ -13,14 +8,18 @@ from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pyoxigraph import Literal
+
+from .monitoring import attach_monitoring, current_version, public_graphs
+from .query_budget import QueryBudget
 
 DASHBOARD_PATH = Path(__file__).resolve().parent.parent.parent / "dashboard" / "index.html"
 
 PREFIXES = """PREFIX ctx: <http://context.example.org/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 PREFIX prov: <http://www.w3.org/ns/prov#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 """
 
 # Q2 reads input/output *parameters* as the read/write proxy: the contract
@@ -65,17 +64,24 @@ QUERIES = {
 
 
 class SparqlBody(BaseModel):
-    query: str
+    query: str = Field(min_length=1, max_length=16000)
+    limit: int = Field(default=200, ge=1, le=1000)
 
 
 # --- §4.2 dashboard data layer (the dashboard's query surface) ---
 
 CONFIDENCE_BANDS = {"high": 0.85, "medium": 0.60, "all": 0.0}
 EDGE_PROPS = ("invokesService", "constrains", "mentionsEntity",
-              "referencesModule", "relatedTo", "dependsOn", "hasTask",
+              "referencesModule", "relatedTo", "dependsOn", "hasTask", "hasJob", "usesCallable",
+              "referencesService", "hasEvent", "hasResponse", "rendersView", "referencesTemplate",
+              "includesTemplate", "hasDependency", "hasMethod", "hasCall", "usesImport",
               "hasStep", "hasInputParam", "hasOutputParam", "belongsToConcept",
               "calls", "implementedBy", "hasField", "relatesTo", "hasClause",
-              "hasParameter", "imports", "mentionsProcess")
+              "hasParameter", "imports", "mentionsProcess", "mentionsService", "referencesArtifact",
+              "hasCodeArtifact", "assignedTo", "implements", "contains", "hasRequirement",
+              "hasComplianceRequirement", "providesAPI",
+              "dependsOnAPI", "usesEnvironment", "optionalDependency", "weakDependency", "supersedes")
+NODE_LIMIT, EDGE_LIMIT = 300, 1200
 
 
 def _iri(value: str) -> str:
@@ -87,37 +93,64 @@ def _iri(value: str) -> str:
     return "<" + value + ">"
 
 
-def _nodes_query(fact_type: str, min_confidence: float, graph: str, search: str) -> str:
-    filters = ["?s a ?class ; rdfs:label ?label ; ctx:confidence ?confidence ; ctx:factType ?ft ."]
-    if fact_type in ("deterministic", "probabilistic"):
-        filters.append('FILTER(?ft = "%s")' % fact_type)
-    filters.append("FILTER(?confidence >= %s)" % float(min_confidence))
+def _nodes_query(fact_type, min_confidence, graphs, search, source=""):
+    filters = ["""?s a ?class . FILTER(isIRI(?s))
+        FILTER(?class NOT IN (rdf:Statement, prov:Entity, ctx:ExtractionObservation, ctx:BridgeCandidate, ctx:ProbabilisticClaim))
+        OPTIONAL { ?s rdfs:label ?recordedLabel }
+        OPTIONAL { ?s ctx:confidence ?confidence }
+        OPTIONAL { ?s ctx:factType ?ft }
+        BIND(COALESCE(?recordedLabel, REPLACE(STR(?s), "^.*[/#]", "")) AS ?label)"""]
+    if fact_type != "both":
+        filters.append(f'FILTER(?ft = "{fact_type}")')
+    if min_confidence:
+        filters.append(f"FILTER(?confidence >= {min_confidence})")
     if search:
-        # Use RDF literal serialization, never interpolate raw search text.
-        filters.append('FILTER(CONTAINS(LCASE(?label), LCASE(%s)))' % Literal(search))
-    inner = "\n        ".join(filters)
-    if graph:
-        if not graph.startswith("urn:"):
-            raise HTTPException(status_code=400, detail="invalid graph")
-        return PREFIXES + "SELECT ?s ?label ?class ?confidence ?ft WHERE { GRAPH %s { %s } } ORDER BY ?s ?class" % (_iri(graph), inner)
-    return PREFIXES + "SELECT ?s ?label ?class ?confidence ?ft ?g WHERE { GRAPH ?g { %s } } ORDER BY ?s" % inner
+        filters.append(f"FILTER(CONTAINS(LCASE(?label), LCASE({Literal(search)})))")
+    if source:
+        filters.append(f"""FILTER EXISTS {{
+            {{ ?s prov:hadPrimarySource ?src }} UNION
+            {{ ?s ctx:definedIn ?src }} UNION
+            {{ ?w rdf:subject ?s ; prov:hadPrimarySource ?src }}
+            FILTER(CONTAINS(LCASE(STR(?src)), LCASE({Literal(source)})))
+        }}""")
+    values = " ".join(map(_iri, graphs))
+    return PREFIXES + f"""SELECT ?s ?label ?class ?confidence ?ft ?g WHERE {{
+      VALUES ?g {{ {values} }} GRAPH ?g {{ {' '.join(filters)} }}
+    }} ORDER BY ?s ?g ?class LIMIT {NODE_LIMIT + 1}"""
 
 
-def _edges_query(node_uris: list[str], graph: str = "") -> str:
-    values = " ".join(_iri(uri) for uri in node_uris)
-    members = ", ".join("ctx:%s" % p for p in EDGE_PROPS)
-    scope = _iri(graph) if graph else "?g"
-    return PREFIXES + "SELECT DISTINCT ?from ?p ?to ?g WHERE { GRAPH %s { ?from ?p ?to . FILTER(?p IN (%s)) } VALUES ?from { %s } } ORDER BY ?from ?p ?to ?g" % (scope, members, values)
+def _edges_query(node_uris, graphs):
+    values = " ".join(map(_iri, node_uris))
+    members = ", ".join("ctx:" + p for p in EDGE_PROPS)
+    scopes = " ".join(map(_iri, graphs))
+    return PREFIXES + f"""SELECT DISTINCT ?from ?p ?to ?g WHERE {{
+      VALUES ?g {{ {scopes} }} VALUES ?from {{ {values} }} VALUES ?to {{ {values} }}
+      GRAPH ?g {{ ?from ?p ?to . FILTER(?p IN ({members})) }}
+    }} ORDER BY ?from ?p ?to ?g LIMIT {EDGE_LIMIT + 1}"""
 
 
 def _check_name(service: str) -> None:
-    if '"' in service or "\\" in service or "\n" in service:
+    if not service.strip() or len(service) > 250 or any(ord(c) < 32 for c in service) or chr(34) in service or chr(92) in service:
         raise HTTPException(status_code=400, detail="invalid service name")
 
 
-def create_app(store, *, data_info: dict | None = None) -> FastAPI:
+def create_app(store, *, data_info: dict | None = None, context_registry=None, intent_shapes=None,
+               orchestrator=None, lifespan=None, query_timeout=5.0) -> FastAPI:
     """Build the §4.1 API bound to a ContractStore."""
-    app = FastAPI(title="Enterprise Context API (Part 3)")
+    app = FastAPI(title="Enterprise Context API", lifespan=lifespan)
+    budget = QueryBudget(store, timeout=query_timeout)
+
+    def sources(graph=""):
+        if graph:
+            if not graph.startswith("urn:"):
+                raise HTTPException(400, "invalid graph")
+            return [graph]
+        available = public_graphs(store, context_registry)
+        return ["urn:ground_truth"] if "urn:ground_truth" in available else available
+
+    def partition_values(*partitions):
+        graph_uris = ("urn:ground_truth",) if current_version(context_registry) else partitions
+        return " ".join(map(_iri, graph_uris))
 
     @app.get("/", include_in_schema=False)
     def home():
@@ -125,54 +158,113 @@ def create_app(store, *, data_info: dict | None = None) -> FastAPI:
 
     @app.get("/graph/summary")
     def graph_summary():
-        rows = store.sparql("SELECT ?g (COUNT(*) AS ?count) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g ORDER BY ?g")
+        graphs = " ".join(map(_iri, public_graphs(store, context_registry)))
+        rows = store.sparql(f"""SELECT ?g (COUNT(?s) AS ?count) WHERE {{
+          VALUES ?g {{ {graphs} }} OPTIONAL {{ GRAPH ?g {{ ?s ?p ?o }} }}
+        }} GROUP BY ?g ORDER BY ?g""")
         return {"mode": (data_info or {}).get("mode", "local"),
                 "source": (data_info or {}).get("source", "Connected local graph store"),
-                "liveMonitoring": False,
+                "liveMonitoring": context_registry is not None,
+                "contextVersion": current_version(context_registry),
                 "graphs": [{"id": row["g"], "triples": int(row["count"])} for row in rows]}
 
     @app.post("/sparql")
-    def sparql(body: SparqlBody):
-        return JSONResponse({"rows": store.sparql(body.query)})
+    async def sparql(body: SparqlBody):
+        return await budget.query(body.query, body.limit)
 
     @app.get("/services/order")
     def order_services():
-        return JSONResponse({"rows": store.sparql(QUERIES["order_services"])})
+        return {"rows": store.sparql(PREFIXES + f"""SELECT DISTINCT ?service WHERE {{
+          VALUES ?g {{ {partition_values("urn:ofbiz_structural")} }}
+          GRAPH ?g {{ ?s a ctx:Service ; rdfs:label ?service ; ctx:definedIn ?src .
+                     FILTER(CONTAINS(STR(?src), "/order/")) }}
+        }} ORDER BY ?service LIMIT 200""")}
 
     @app.get("/services/createInvoice/io")
     def invoice_io():
-        return JSONResponse({"rows": store.sparql(QUERIES["invoice_io"])})
+        return JSONResponse({"rows": store.sparql(QUERIES["invoice_io"] + " LIMIT 200")})
 
     @app.get("/dags/for-service")
     def dags_for_service(service: str = "findOrders"):
         _check_name(service)
-        query = QUERIES["dags_for_findorders"].replace('"findOrders"', '"%s"' % service)
-        return JSONResponse({"rows": store.sparql(query)})
+        return {"rows": store.sparql(PREFIXES + f"""SELECT DISTINCT ?dag WHERE {{
+          VALUES ?flow {{ {partition_values("urn:airflow")} }}
+          VALUES ?link {{ {partition_values("urn:bridges", "urn:airflow")} }}
+          VALUES ?code {{ {partition_values("urn:ofbiz_structural")} }}
+          GRAPH ?flow {{ ?d a ctx:DAG ; rdfs:label ?dag ; ctx:hasTask ?task .
+                         ?task ctx:dependsOn* ?caller }}
+          GRAPH ?link {{ ?caller (ctx:invokesService|ctx:referencesService) ?service }}
+          GRAPH ?code {{ ?service a ctx:Service ; rdfs:label {Literal(service)} }}
+        }} ORDER BY ?dag LIMIT 200""")}
+
+    @app.get("/services/dependencies")
+    def dependencies(service: str):
+        _check_name(service)
+        return {"rows": store.sparql(PREFIXES + f"""SELECT DISTINCT ?dependency ?via ?label WHERE {{
+          VALUES ?code {{ {partition_values("urn:ofbiz_structural")} }}
+          VALUES ?link {{ {partition_values("urn:ofbiz_structural", "urn:ofbiz_semantic", "urn:bridges")} }}
+          GRAPH ?code {{ ?service a ctx:Service ; rdfs:label {Literal(service)} }}
+          {{ VALUES ?via {{ ctx:dependsOn ctx:referencesService ctx:invokesService ctx:calls }}
+             GRAPH ?link {{ ?service ?via ?dependency }}
+          }} UNION {{
+             GRAPH ?link {{ ?service ctx:implementedBy/ctx:hasCall/ctx:referencesService ?dependency }}
+             BIND(ctx:referencesService AS ?via)
+          }}
+          OPTIONAL {{ GRAPH ?code {{ ?dependency rdfs:label ?label }} }}
+        }} ORDER BY ?dependency ?via LIMIT 200""")}
+
+    @app.get("/documents/for-service")
+    def documents_for_service(service: str):
+        _check_name(service)
+        return {"rows": store.sparql(PREFIXES + f"""SELECT DISTINCT ?document ?title WHERE {{
+          VALUES ?code {{ {partition_values("urn:ofbiz_structural")} }}
+          VALUES ?docs {{ {partition_values("urn:document_semantic")} }}
+          VALUES ?link {{ {partition_values("urn:document_semantic", "urn:bridges")} }}
+          GRAPH ?code {{ ?service a ctx:Service ; rdfs:label {Literal(service)} }}
+          GRAPH ?docs {{ ?document a ctx:Document ; rdfs:label ?title }}
+          GRAPH ?link {{ ?document (ctx:mentionsService|ctx:referencesService) ?service }}
+        }} ORDER BY ?title LIMIT 200""")}
+
+    @app.get("/contracts/for-entity")
+    def contracts_for_entity(entity: str):
+        _check_name(entity)
+        return {"rows": store.sparql(PREFIXES + f"""SELECT DISTINCT ?contract ?title WHERE {{
+          VALUES ?code {{ {partition_values("urn:ofbiz_structural")} }}
+          VALUES ?contracts {{ {partition_values("urn:cuad")} }}
+          VALUES ?links {{ {partition_values("urn:cuad", "urn:bridges")} }}
+          GRAPH ?code {{ ?entity a ctx:Entity ; rdfs:label {Literal(entity)} }}
+          GRAPH ?contracts {{ ?contract a ctx:Contract ; rdfs:label ?title }}
+          GRAPH ?links {{ ?contract (ctx:mentionsEntity|ctx:hasClause/ctx:mentionsEntity) ?entity }}
+        }} ORDER BY ?title LIMIT 200""")}
 
     @app.get("/policies/for-service")
     def policies_for_service(service: str = "createInvoice"):
         _check_name(service)
         query = QUERIES["policies_for_invoice"].replace('"createInvoice"', '"%s"' % service)
-        return JSONResponse({"rows": store.sparql(query)})
+        return JSONResponse({"rows": store.sparql(query + " LIMIT 200")})
 
     @app.get("/contracts/for-module")
     def contracts_for_module():
-        return JSONResponse({"rows": store.sparql(QUERIES["contracts_for_order"])})
+        return JSONResponse({"rows": store.sparql(QUERIES["contracts_for_order"] + " LIMIT 200")})
 
     @app.get("/facts/low-confidence")
-    def low_confidence(threshold: float = 0.7):
+    def low_confidence(threshold: Annotated[float, Query(ge=0, le=1)] = 0.7):
         query = QUERIES["low_confidence"].replace("< 0.7", "< %s" % float(threshold))
-        return JSONResponse({"rows": store.sparql(query)})
+        return JSONResponse({"rows": store.sparql(query + " LIMIT 200")})
 
     @app.get("/graph/nodes")
     def graph_nodes(confidence: str = "all", factType: str = "both",
-                    graph: str = "", search: Annotated[str, Query(max_length=250)] = ""):
+                    graph: str = "", search: Annotated[str, Query(max_length=250)] = "",
+                    source: Annotated[str, Query(max_length=250)] = ""):
         """§4.2 node/edge payload honoring dashboard filters."""
         if confidence not in CONFIDENCE_BANDS:
             raise HTTPException(status_code=400, detail="invalid confidence band")
         if factType not in ("deterministic", "probabilistic", "both"):
             raise HTTPException(status_code=400, detail="invalid factType")
-        rows = store.sparql(_nodes_query(factType, CONFIDENCE_BANDS[confidence], graph, search))
+        visible = sources(graph)
+        rows = store.sparql(_nodes_query(factType, CONFIDENCE_BANDS[confidence], visible, search, source))
+        truncated = len(rows) > NODE_LIMIT
+        rows = rows[:NODE_LIMIT]
         node_ids = {r["s"] for r in rows}
         by_id = {}
         for row in rows:
@@ -190,12 +282,14 @@ def create_app(store, *, data_info: dict | None = None) -> FastAPI:
         nodes = list(by_id.values())
         edges = []
         if node_ids:
-            for row in store.sparql(_edges_query(sorted(node_ids), graph)):
+            edge_rows = store.sparql(_edges_query(sorted(node_ids), visible))
+            truncated |= len(edge_rows) > EDGE_LIMIT
+            for row in edge_rows[:EDGE_LIMIT]:
                 if row["to"] in node_ids:
                     edges.append({"from": row["from"], "to": row["to"],
                                   "label": row["p"].rsplit("/", 1)[-1].rsplit("#", 1)[-1],
-                                  "graph": row.get("g") or graph})
-        return JSONResponse({"nodes": nodes, "edges": edges})
+                                  "predicate": row["p"], "graph": row.get("g") or graph})
+        return {"nodes": nodes, "edges": edges, "truncated": truncated}
 
     @app.get("/node")
     def node_provenance(uri: str, graph: str = ""):
@@ -203,18 +297,52 @@ def create_app(store, *, data_info: dict | None = None) -> FastAPI:
         subject = _iri(uri)
         scope = _iri(graph) if graph else "?g"
         query = PREFIXES + """SELECT ?label ?class ?confidence ?ft ?extractedBy ?source ?line ?location ?generatedBy ?generatedAt ?g WHERE {
-          GRAPH %s { %s rdfs:label ?label ; a ?class ; ctx:confidence ?confidence ; ctx:factType ?ft .
+          GRAPH %s { %s a ?class .
+            OPTIONAL { %s rdfs:label ?label }
+            OPTIONAL { %s ctx:confidence ?confidence }
+            OPTIONAL { %s ctx:factType ?ft }
             OPTIONAL { %s ctx:extractedBy ?extractedBy }
             OPTIONAL { %s prov:hadPrimarySource ?source }
             OPTIONAL { %s ctx:atLine ?line }
             OPTIONAL { %s ctx:sourceLocation ?location }
             OPTIONAL { %s prov:wasGeneratedBy ?generatedBy }
             OPTIONAL { %s prov:generatedAtTime ?generatedAt }
-          } } ORDER BY ?g ?class LIMIT 1""" % (scope, subject, subject, subject, subject, subject, subject, subject)
+          } } ORDER BY ?g ?class LIMIT 1""" % (scope, *((subject,) * 10))
         rows = store.sparql(query)
         if not rows:
             raise HTTPException(status_code=404, detail="unknown node")
         return JSONResponse({"uri": uri, **rows[0], "graph": rows[0].get("g") or graph})
+
+    @app.get("/assertions")
+    def assertion_provenance(subject: str, predicate: str = "", graph: str = "", object: str = ""):
+        """Return statement witnesses, including source coordinates and bridge status."""
+        match = ("VALUES ?predicate { %s }" % _iri(predicate)) if predicate else ""
+        if object:
+            match += " VALUES ?object { %s }" % _iri(object)
+        scope = _iri(graph) if graph else "?partition"
+        query = PREFIXES + """PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+          SELECT ?record ?predicate ?object ?partition ?source ?location ?extractor ?time
+                 ?confidence ?factType ?line ?xpath ?page ?section ?bridgeStatus WHERE {
+            GRAPH %s {
+              ?record a rdf:Statement ; rdf:subject %s ; rdf:predicate ?predicate ; rdf:object ?object .
+              %s
+              OPTIONAL { ?record prov:hadPrimarySource ?source }
+              OPTIONAL { ?record prov:wasGeneratedBy ?extractor }
+              OPTIONAL { ?record prov:atTime ?time }
+              OPTIONAL { ?record ctx:sourceLocation ?location }
+              OPTIONAL { ?record ctx:confidence ?confidence }
+              OPTIONAL { ?record ctx:factType ?factType }
+              OPTIONAL { ?record ctx:atLine ?line }
+              OPTIONAL { ?record ctx:sourceXPath ?xpath }
+              OPTIONAL { ?record ctx:sourcePage ?page }
+              OPTIONAL { ?record ctx:sourceSection ?section }
+              OPTIONAL { ?record ctx:bridgeStatus ?bridgeStatus }
+            }
+          } ORDER BY ?record ?partition LIMIT 200""" % (scope, _iri(subject), match)
+        rows = store.sparql(query)
+        for row in rows:
+            row["partition"] = row["partition"] or graph
+        return {"assertions": rows}
 
     @app.get("/dashboard", response_class=None)
     def dashboard():
@@ -224,7 +352,7 @@ def create_app(store, *, data_info: dict | None = None) -> FastAPI:
     @app.get("/assets/{name}", include_in_schema=False)
     def dashboard_asset(name: str):
         # Serve only the authored assets, never arbitrary filesystem paths.
-        if name not in {"dashboard.css", "dashboard.js"}:
+        if name not in {"dashboard.css", "dashboard.js", "monitoring.js"}:
             raise HTTPException(status_code=404, detail="unknown dashboard asset")
         media_type = "text/css" if name.endswith(".css") else "application/javascript"
         return FileResponse(DASHBOARD_PATH.parent / name, media_type=media_type)
@@ -240,4 +368,9 @@ def create_app(store, *, data_info: dict | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="unknown vendor file")
         return Response(path.read_bytes(), media_type="application/javascript")
 
+    if context_registry is not None:
+        from .drift.api import attach_context_routes
+
+        attach_context_routes(app, context_registry, shapes=intent_shapes)
+    attach_monitoring(app, store, context_registry, EDGE_PROPS, orchestrator=orchestrator)
     return app

@@ -1,0 +1,9 @@
+{
+  "source": "Closed direct-dependency inventory in semantic_evidence.ttl. Direction and endpoint identity are required.",
+  "items": [
+    ["TapGateway", "dependsOn", "FareLedger", true],
+    ["FareLedger", "dependsOn", "CurrencyTable", true],
+    ["TapGateway", "dependsOn", "FareLedgerArchive", false],
+    ["CurrencyTable", "dependsOn", "FareLedger", false]
+  ]
+}

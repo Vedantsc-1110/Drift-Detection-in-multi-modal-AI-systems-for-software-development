@@ -70,7 +70,7 @@ def test_bridge_provenance_records(bridges):
 
 def test_store_insertion_and_constrains_query(bridges, tmp_path):
     store = ContractStore(tmp_path / "store")
-    count = insert_bridges(store, bridges)
+    count = insert_bridges(store, bridges, legacy_candidates=True)
     assert count > 5 and BRIDGES_GRAPH in store.graphs()
     rows = store.sparql(
         "PREFIX ctx: <http://context.example.org/> "

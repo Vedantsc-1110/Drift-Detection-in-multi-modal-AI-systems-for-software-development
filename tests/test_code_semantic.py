@@ -2,7 +2,7 @@
 
 Mocked LLM (fake router transport): OrderModule businessPurpose appears with
 extractedBy llama-3.3-70b and in-band confidence; corroborated dependency
-claim scores >= 0.95. No network.
+claim retains model confidence and a direct evidence adjustment. No network.
 """
 
 import json
@@ -39,7 +39,7 @@ RESPONSE = json.dumps([
 
 
 class _FakeClient:
-    name = "groq:test"
+    name = "groq:llama-3.3-70b-versatile"
 
     def __init__(self, text):
         self._text = text
@@ -81,15 +81,18 @@ def test_business_purpose_with_extracted_by(result):
     assert result["errors"] == []
 
 
-def test_corroborated_dependency_at_least_095(result):
+def test_corroborated_call_preserves_canonical_predicate_and_provenance(result):
     by_pred = {}
     for claim in result["scored"]:
         by_pred.setdefault(claim["predicate"], []).append(claim)
     calls = by_pred["calls"][0]
-    assert calls["confidence"] >= 0.95 and calls["supportType"] == "DIRECT"
+    assert calls["original_confidence"] == 0.74
+    assert calls["confidence"] == 0.87 and calls["supportType"] == "DIRECT"
     graph = result["graph"]
-    dep_edges = list(graph.objects(CTX["Module/OrderModule"], CTX.dependsOn))
-    assert dep_edges, "expected inter-module dependency edge"
+    assert (CTX.OrderServices_createOrder, CTX.calls, CTX.PartyServices_getParty) in graph
+    record = next(graph.subjects(CTX.claimPredicate, rdflib.Literal("calls")))
+    assert graph.value(record, CTX.modelId) == rdflib.Literal("llama-3.3-70b-versatile")
+    assert graph.value(record, CTX.originalConfidence) == rdflib.Literal(0.74)
 
 
 def test_concept_node_typed(result):

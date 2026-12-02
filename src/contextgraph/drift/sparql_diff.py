@@ -106,3 +106,83 @@ def diff_snapshot(version_graph: rdflib.Graph, version_id: str,
     additions = sorted(t for t in addition_keys if (t[0], t[1]) not in modified_pairs)
     removals = sorted(t for t in removal_keys if (t[0], t[1]) not in modified_pairs)
     return {"additions": additions, "removals": removals, "modifications": modifications}
+
+
+def compare_named(store, truth_uri, snapshot_uri, subjects, *, batch_size=400):
+    """Run a bidirectional SPARQL MINUS over distinct checkpoint graph names.
+
+    Return exact RDF triples. The legacy string API remains available above.
+    """
+    from ..contract_store import _rdflib
+
+    if truth_uri == snapshot_uri:
+        raise ValueError("ground truth and snapshot must use distinct graphs")
+    stamp = tuple(rdflib.URIRef(uri).n3() for uri in (truth_uri, snapshot_uri))
+    selected = sorted({subject for subject in subjects if isinstance(subject, rdflib.URIRef)})
+    added, removed = set(), set()
+    for offset in range(0, len(selected), batch_size):
+        values = " ".join(subject.n3() for subject in selected[offset:offset + batch_size])
+        for (left, right), output in ((stamp, added), (stamp[::-1], removed)):
+            query = (f"SELECT ?s ?p ?o WHERE {{ VALUES ?s {{ {values} }} "
+                     f"GRAPH {left} {{ ?s ?p ?o }} MINUS {{ GRAPH {right} {{ ?s ?p ?o }} }} }}")
+            output.update(tuple(_rdflib(term) for term in row) for row in store._store.query(query))
+    return added, removed
+
+
+def exact_changes(added, removed):
+    """Pair only unambiguous single-value replacements; preserve RDF term identity."""
+    from collections import defaultdict
+
+    news, olds = defaultdict(set), defaultdict(set)
+    for s, p, o in added:
+        news[s, p].add(o)
+    for s, p, o in removed:
+        olds[s, p].add(o)
+    pairs = {key for key in news.keys() & olds.keys() if len(news[key]) == len(olds[key]) == 1}
+    key = lambda row: tuple(term.n3() for term in row)
+    return {
+        "additions": sorted((row for row in added if row[:2] not in pairs), key=key),
+        "removals": sorted((row for row in removed if row[:2] not in pairs), key=key),
+        "modifications": sorted(((*pair, next(iter(olds[pair])), next(iter(news[pair]))) for pair in pairs), key=key),
+    }
+
+
+def reconcile_blank_objects(added, removed, current, previous):
+    """Cancel anonymous values whose rooted descriptions are RDF-isomorphic."""
+    from collections import defaultdict
+
+    from rdflib.compare import to_isomorphic
+
+    def index(rows):
+        groups = defaultdict(list)
+        for triple in rows:
+            if isinstance(triple[2], rdflib.BNode):
+                groups[triple[:2]].append(triple)
+        return groups
+
+    def rooted(triple, graph):
+        result = rdflib.Graph()
+        result.add(triple)
+        pending, seen = [triple[2]], set()
+        while pending:
+            node = pending.pop()
+            if node in seen:
+                continue
+            seen.add(node)
+            for row in graph.triples((node, None, None)):
+                result.add(row)
+                if isinstance(row[2], rdflib.BNode):
+                    pending.append(row[2])
+        return to_isomorphic(result).graph_digest()
+
+    same_added, same_removed = set(), set()
+    new, old = index(added), index(removed)
+    for pair in new.keys() & old.keys():
+        digests = defaultdict(list)
+        for row in old[pair]:
+            digests[rooted(row, previous)].append(row)
+        for row in new[pair]:
+            if matches := digests[rooted(row, current)]:
+                same_added.add(row)
+                same_removed.add(matches.pop())
+    return added - same_added, removed - same_removed

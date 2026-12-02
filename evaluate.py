@@ -110,7 +110,13 @@ def to_markdown(results, metrics, structural, meta) -> str:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Part 1 deterministic evaluation (no LLM).")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["system"]:
+        from contextgraph.evaluate_system import main as evaluate_system
+
+        return evaluate_system(argv[1:])
+    parser = argparse.ArgumentParser(description="Part 1 deterministic evaluation (no LLM).",
+                                     epilog="Use evaluate.py system --help for the system benchmark.")
     parser.add_argument("--store", default="stores/order-deps", help="Oxigraph store directory.")
     parser.add_argument("--evaluation", default="evaluation/questions.yaml", help="Question spec.")
     parser.add_argument("--structural", default="evaluation/structural-gold.yaml", help="Structural gold set.")

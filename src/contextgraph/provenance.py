@@ -25,6 +25,7 @@ class ParseContext:
     artifact: Artifact
     tree: object = None  # lxml element tree, set by parsers
     file_index: int = 0
+    warnings: list[str] = field(default_factory=list)
 
 
 def sha256_file(path: Path) -> str:
@@ -47,7 +48,7 @@ def artifact_for(repo_root: Path, path: Path, artifact_type: str) -> Artifact:
 
 def parse_xml(path: Path):
     """Parse XML with line numbers. Raises on malformed input (caller records)."""
-    parser = etree.XMLParser(remove_comments=False, recover=False)
+    parser = etree.XMLParser(remove_comments=False, recover=False, resolve_entities=False, no_network=True)
     return etree.parse(str(path), parser)
 
 

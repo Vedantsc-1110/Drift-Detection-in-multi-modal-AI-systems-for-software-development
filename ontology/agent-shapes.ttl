@@ -1,0 +1,34 @@
+@prefix ctx: <http://context.example.org/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ctx:SpecificationRegistryShape a sh:NodeShape ;
+    sh:targetClass ctx:Specification ;
+    sh:property [ sh:path ctx:sourceIdentifier ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:property [ sh:path ctx:hasVersion ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 1 ] ;
+    sh:property [ sh:path ctx:inProject ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path ctx:contains ; sh:minCount 1 ; sh:class ctx:Requirement ] ;
+    sh:property [ sh:path prov:hadPrimarySource ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path prov:generatedAtTime ; sh:minCount 1 ; sh:datatype xsd:dateTime ] ;
+    sh:property [ sh:path ctx:validationStatus ; sh:minCount 1 ; sh:in ( "draft" "validated" "rejected" ) ] .
+
+ctx:EarsRequirementShape a sh:NodeShape ;
+    sh:targetClass ctx:Requirement ;
+    sh:property [ sh:path ctx:earsCategory ; sh:minCount 1 ; sh:maxCount 1 ;
+        sh:in ("ubiquitous" "event-driven" "state-driven" "unwanted" "optional" "complex") ] ;
+    sh:property [ sh:path ctx:requirementText ; sh:minCount 1 ; sh:maxCount 1 ;
+        sh:pattern "\\bshall\\b" ; sh:flags "i" ] .
+
+ctx:AgentRegistryShape a sh:NodeShape ;
+    sh:targetClass ctx:Agent ;
+    sh:property [ sh:path ctx:agentId ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:property [ sh:path ctx:agentRole ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:property [ sh:path ctx:assignedTo ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] .
+
+ctx:CheckpointRegistryShape a sh:NodeShape ;
+    sh:targetSubjectsOf ctx:forAgent ;
+    sh:property [ sh:path ctx:forAgent ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path ctx:contextVersion ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:property [ sh:path prov:generatedAtTime ; sh:minCount 1 ; sh:datatype xsd:dateTime ] ;
+    sh:property [ sh:path ctx:snapshotComplete ; sh:minCount 1 ; sh:datatype xsd:boolean ] .

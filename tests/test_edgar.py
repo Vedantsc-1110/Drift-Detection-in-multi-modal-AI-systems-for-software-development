@@ -86,7 +86,10 @@ def test_mentions_process_and_provenance(result, stage1):
         if not str(subj).startswith(str(CTX)):
             continue
         assert next(graph.objects(subj, CTX.confidence), None) is not None, subj
-        assert (subj, CTX.factType, rdflib.Literal("probabilistic")) in graph, subj
+        allowed = {"probabilistic", "deterministic"} if (
+            subj, rdflib.RDF.type, rdflib.RDF.Statement
+        ) in graph else {"probabilistic"}
+        assert str(graph.value(subj, CTX.factType)) in allowed, subj
         assert next(graph.objects(subj, CTX.extractedBy), None) is not None, subj
         assert next(graph.objects(subj, rdflib.URIRef("http://www.w3.org/ns/prov#hadPrimarySource")), None) is not None, subj
         assert next(graph.objects(subj, CTX.supportType), None) is not None, subj

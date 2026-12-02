@@ -1,149 +1,222 @@
-"""Bridge edge creation across artifact graphs (PART3 Task 3.4, §7.2 3.4).
-
-The §3.4 table, implemented as deterministic label-matching rules over the
-union of contract graphs (matching is case-insensitive substring on
-rdfs:label, minimum length guards against noise):
-  Task --invokesService--> Service (task label names the service)
-  Policy --constrains--> Service (policy label names the service)
-  Contract --mentionsEntity--> Entity (contract/clause labels name it)
-  Filing --referencesModule--> Module (filing literals name the module)
-  Document --relatedTo--> Document (shared word, length >= 6)
-
-Vocabulary note: ctx:relatedTo appears in the §3.4 table but NOT in the §3
-property list — implemented as specified, flagged for contract review.
-Each bridge carries a provenance record (prov:Entity) in the bridges graph:
-deterministic derivation (confidence 1.0) by ctx:BridgesExtractor.
-"""
+"""Discover evidence-backed cross-partition edges and retain lexical candidates."""
 
 from __future__ import annotations
 
-from rdflib import Graph, Literal, Namespace, URIRef
+import re
+from collections import defaultdict
+import json
+from pathlib import Path
+
+from rdflib import Graph, Literal, URIRef
 from rdflib.namespace import PROV, RDF, RDFS
 
-CTX = Namespace("http://context.example.org/")
+from .assertions import CTX, OBS, evidence, observe, statement_of, utc_now
+
 BRIDGES_GRAPH = "urn:bridges"
 EXTRACTOR = CTX.BridgesExtractor
-
-MIN_NAME_LEN = 4
-MIN_WORD_LEN = 6
-STOPWORDS = {"and", "the", "for", "with", "from", "that", "this"}
-
-BRIDGE_PREDICATES = {
-    "invokesService": CTX.invokesService,
-    "constrains": CTX.constrains,
-    "mentionsEntity": CTX.mentionsEntity,
-    "referencesModule": CTX.referencesModule,
-    "relatedTo": CTX.relatedTo,  # §3.4 table only; absent from §3 list
+BRIDGE_TYPES = {
+    "invokesService": (CTX.Task, (CTX.Service,)),
+    "constrains": (CTX.Policy, (CTX.Service,)),
+    "mentionsEntity": (CTX.Contract, (CTX.Entity,)),
+    "referencesModule": (CTX.Filing, (CTX.Module, CTX.BuildModule)),
+    "relatedTo": (CTX.Document, (CTX.Document,)),
 }
+BRIDGE_PREDICATES = {name: CTX[name] for name in BRIDGE_TYPES}
+ADDITIONAL_TYPES = {
+    "mentionsService": (CTX.Document, (CTX.Service,)),
+    "referencesArtifact": ((CTX.Step, CTX.Document), (CTX.JavaClass, CTX.Template, CTX.PythonFunction, CTX.Workflow)),
+}
+_GENERIC = {"document", "requirements", "architecture", "technical", "enterprise", "process", "policy", "project"}
 
 
-def _labels(graph: Graph, rdf_class: URIRef) -> dict:
-    """Subject -> label for individuals of a class (sorted, deterministic)."""
-    out = {}
-    for subj in sorted(graph.subjects(RDF.type, rdf_class), key=str):
-        label = next(graph.objects(subj, RDFS.label), None)
-        if label:
-            out[subj] = str(label)
-    return out
+def _labels(graph, cls):
+    return {node: str(label) for node in graph.subjects(RDF.type, cls)
+            if (label := graph.value(node, RDFS.label))}
+
+
+def _named(label, text):
+    return len(label) >= 4 and bool(re.search(r"(?<!\w)" + re.escape(label) + r"(?!\w)", text, re.I))
+
+
+def _typed(graph, node, kinds):
+    return any((node, RDF.type, kind) in graph for kind in (kinds if isinstance(kinds, tuple) else (kinds,)))
+
+
+def _scope(graph, filing, sections):
+    """Use explicit ownership, a scoped section IRI, or a unique shared source."""
+    owned = set(graph.objects(filing, CTX.hasSection))
+    prefix = str(CTX["Section/" + str(filing).rsplit("/", 1)[-1] + "/"])
+    source = graph.value(filing, PROV.hadPrimarySource)
+    owners = set(graph.subjects(PROV.hadPrimarySource, source)) if source is not None else set()
+    uniquely_owned = {node for node in owners if (node, RDF.type, CTX.Filing) in graph} == {filing}
+    return [heading for section, heading in sections.items()
+            if section in owned or str(section).startswith(prefix) or (uniquely_owned and section in owners)]
 
 
 def discover_bridges(graph: Graph) -> list:
-    """Return bridge specs [{s, p, o, via}] in deterministic order."""
-    services = _labels(graph, CTX.Service)
-    tasks = _labels(graph, CTX.Task)
-    policies = _labels(graph, CTX.Policy)
-    entities = _labels(graph, CTX.Entity)
-    contracts = _labels(graph, CTX.Contract)
-    clauses = _labels(graph, CTX.Clause)
-    filings = _labels(graph, CTX.Filing)
-    modules = _labels(graph, CTX.Module)
-    documents = _labels(graph, CTX.Document)
-    bridges = []
+    """Return verified triples with exact witnesses, plus unasserted lexical candidates."""
+    matches = {}
+    records = defaultdict(list)
+    bridge_predicates = {CTX[p] for p in BRIDGE_TYPES | ADDITIONAL_TYPES}
+    for record in graph.subjects(RDF.type, OBS):
+        if graph.value(record, RDF.predicate) in bridge_predicates:
+            records[statement_of(graph, record)].append(record)
 
-    for task, task_label in tasks.items():
-        lowered = task_label.lower()
-        for service, service_label in services.items():
-            if len(service_label) >= MIN_NAME_LEN and service_label.lower() in lowered:
-                bridges.append({"s": task, "p": "invokesService", "o": service,
-                                "via": "task-label-names-service"})
-    for policy, policy_label in policies.items():
-        lowered = policy_label.lower()
-        for service, service_label in services.items():
-            if len(service_label) >= MIN_NAME_LEN and service_label.lower() in lowered:
-                bridges.append({"s": policy, "p": "constrains", "o": service,
-                                "via": "policy-label-names-service"})
-    for contract, contract_label in contracts.items():
-        haystack = contract_label + " " + " ".join(
-            label for subj, label in clauses.items()
-            if (contract, CTX.hasClause, subj) in graph)
-        lowered = haystack.lower()
-        for entity, entity_label in entities.items():
-            if len(entity_label) >= MIN_NAME_LEN and entity_label.lower() in lowered:
-                bridges.append({"s": contract, "p": "mentionsEntity", "o": entity,
-                                "via": "contract-text-names-entity"})
-    filing_text_by_filing: dict = {}
-    sections_by_filing: dict = {}
-    unclaimed_sections = []
-    for section, heading in _labels(graph, CTX.Section).items():
-        claimed = None
-        for filing in filings:
-            tag = str(filing).rsplit("/", 1)[-1]
-            if str(section).startswith("http://context.example.org/Section/" + tag + "/"):
-                claimed = filing
-                break
-        if claimed is None:
-            unclaimed_sections.append(heading)
-        else:
-            sections_by_filing.setdefault(claimed, []).append(heading)
-    for filing, filing_label in filings.items():
-        own = [filing_label] + sections_by_filing.get(filing, []) + unclaimed_sections
-        filing_text_by_filing[filing] = " ".join(own).lower()
-    for filing in sorted(filings, key=str):
-        filing_text = filing_text_by_filing[filing]
-        for module, module_label in modules.items():
-            if len(module_label) >= MIN_NAME_LEN and module_label.lower() in filing_text:
-                bridges.append({"s": filing, "p": "referencesModule", "o": module,
-                                "via": "filing-text-names-module"})
-    docs = sorted(documents.items(), key=lambda kv: str(kv[0]))
-    for i, (doc_a, label_a) in enumerate(docs):
-        words_a = {w.strip(".,;:!?()\"'").lower() for w in label_a.split()}
-        for doc_b, label_b in docs[i + 1:]:
-            words_b = {w.strip(".,;:!?()\"'").lower() for w in label_b.split()}
-            shared = sorted((words_a & words_b) - STOPWORDS)
-            if any(len(w) >= MIN_WORD_LEN for w in shared):
-                bridges.append({"s": doc_a, "p": "relatedTo", "o": doc_b,
-                                "via": "shared-label-word:%s" % shared[0]})
-    bridges.sort(key=lambda b: (b["p"], str(b["s"]), str(b["o"])))
-    return bridges
+    def add(s, p, o, via, record=None):
+        key = s, p, o, record
+        matches[key] = {"s": s, "p": p, "o": o, "via": via,
+                        "status": "verified" if record is not None else "candidate",
+                        "record": record,
+                        "source": graph.value(record, PROV.hadPrimarySource) if record else None,
+                        "location": graph.value(record, CTX.sourceLocation) if record else None,
+                        "time": graph.value(record, PROV.atTime) if record else None,
+                        "provenance": {prop: value for prop in (
+                            CTX.confidence, CTX.factType, CTX.sourcePage, CTX.sourceSection, CTX.atLine,
+                            CTX.sourceXPath, CTX.sourceRepository, CTX.supportType,
+                        ) if record and (value := graph.value(record, prop)) is not None}}
+        if record is not None:
+            matches.pop((s, p, o, None), None)
+
+    for name, (source_type, target_types) in (BRIDGE_TYPES | ADDITIONAL_TYPES).items():
+        for s, p, o in graph.triples((None, CTX[name], None)):
+            if s == o or not _typed(graph, s, source_type) or not _typed(graph, o, target_types):
+                continue
+            for record in records[s, p, o]:
+                if _qualified_witness(graph, record):
+                    add(s, name, o, "explicit-source-assertion", record)
+
+    # GitHub Actions local paths can identify an artifact only when the same
+    # repository-relative path maps to exactly one typed resource.
+    paths = defaultdict(set)
+    for kind in ADDITIONAL_TYPES["referencesArtifact"][1]:
+        for artifact in graph.subjects(RDF.type, kind):
+            for witness in graph.subjects(RDF.subject, artifact):
+                if (witness, RDF.type, OBS) not in graph:
+                    continue
+                if repo := graph.value(witness, CTX.sourceRepository):
+                    if location := graph.value(witness, PROV.hadPrimarySource):
+                        paths[repo, str(location)].add(artifact)
+    action_witnesses = defaultdict(set)
+    for record in graph.subjects(RDF.predicate, CTX.usesAction):
+        if (record, RDF.type, OBS) in graph:
+            action_witnesses[statement_of(graph, record)].add(record)
+    for step, _, path in graph.triples((None, CTX.usesAction, None)):
+        if (step, RDF.type, CTX.Step) not in graph or not re.fullmatch(r"\./[\w./-]+", str(path)):
+            continue
+        if ".." in str(path).split("/"):
+            continue
+        for record in action_witnesses[step, CTX.usesAction, path]:
+            repo = graph.value(record, CTX.sourceRepository)
+            targets = paths[repo, "file:///" + str(path)[2:]]
+            if len(targets) == 1 and _qualified_witness(graph, record):
+                add(step, "referencesArtifact", next(iter(targets)), "exact-local-action-path", record)
+
+    services, entities = _labels(graph, CTX.Service), _labels(graph, CTX.Entity)
+    clauses, sections = _labels(graph, CTX.Clause), _labels(graph, CTX.Section)
+    rows = [
+        ("invokesService", _labels(graph, CTX.Task), services, "task-label-names-service"),
+        ("constrains", _labels(graph, CTX.Policy), services, "policy-label-names-service"),
+        ("mentionsEntity", {c: " ".join([label, *[clauses.get(n, "") for n in graph.objects(c, CTX.hasClause)]])
+                            for c, label in _labels(graph, CTX.Contract).items()}, entities, "contract-text-names-entity"),
+        ("referencesModule", {f: " ".join([label, *_scope(graph, f, sections)])
+                              for f, label in _labels(graph, CTX.Filing).items()},
+         _labels(graph, CTX.Module) | _labels(graph, CTX.BuildModule), "filing-text-names-module"),
+    ]
+    for name, sources, targets, why in rows:
+        for source, text in sources.items():
+            for target, label in targets.items():
+                if _named(label, text):
+                    add(source, name, target, why)
+
+    documents = sorted(_labels(graph, CTX.Document).items())
+    for i, (source, label) in enumerate(documents):
+        words = set(re.findall(r"\b\w{6,}\b", label.lower())) - _GENERIC
+        for target, other_label in documents[i + 1:]:
+            shared = sorted(words.intersection(re.findall(r"\b\w{6,}\b", other_label.lower())))
+            if shared:
+                add(source, "relatedTo", target, "shared-label-word:" + shared[0])
+
+    verified = {(b["s"], b["p"], b["o"]) for b in matches.values() if b["status"] == "verified"}
+    return sorted((b for b in matches.values() if b["status"] == "verified"
+                   or (b["s"], b["p"], b["o"]) not in verified),
+                  key=lambda b: (b["p"], str(b["s"]), str(b["o"]), str(b["record"])))
 
 
-def bridges_graph(bridges: list, source_graph: str = "urn:union") -> Graph:
-    """Bridge edges + one provenance record per bridge (prov:Entity)."""
+def _qualified_witness(graph, record):
+    from .assertions import REQUIRED
+    from .contract_validate import assertion_metadata_errors
+
+    if any(len(set(graph.objects(record, pred))) != 1 for pred in REQUIRED):
+        return False
+    if assertion_metadata_errors(graph, record):
+        return False
+    if graph.value(record, CTX.supportType) in {Literal("INDIRECT"), Literal("SYNTHETIC"), Literal("UNRESOLVED")}:
+        return False
+    if graph.value(record, CTX.factType) == Literal("deterministic"):
+        return True
+    # Document direct mentions have a verified quotation and a concrete locator.
+    return (graph.value(record, CTX.supportType) == Literal("DIRECT")
+            and bool(graph.value(record, CTX.evidenceText))
+            and graph.value(record, CTX.sourceLocation) != Literal("model input summary"))
+
+
+def bridges_graph(bridges: list, source_graph: str = "urn:union", *, legacy_candidates=False) -> Graph:
+    """Write reified candidates and materialize only verified edges by default."""
     graph = Graph()
     graph.bind("ctx", CTX)
-    for i, bridge in enumerate(bridges):
-        subj, pred, obj = bridge["s"], BRIDGE_PREDICATES[bridge["p"]], bridge["o"]
-        graph.add((subj, pred, obj))
-        record = URIRef(str(CTX) + "Bridge/%d" % i)
+    now = utc_now()
+    for bridge in bridges:
+        statement = bridge["s"], CTX[bridge["p"]], bridge["o"]
+        verified = bridge.get("status") == "verified"
+        if verified or legacy_candidates:
+            graph.add(statement)
+        timestamp = str(bridge.get("time") or now)
+        metadata = evidence(EXTRACTOR, bridge.get("source") or URIRef(source_graph), timestamp,
+                            1.0 if verified else 0.35, "deterministic" if verified else "probabilistic",
+                            str(bridge.get("location") or bridge["via"]))
+        metadata.update(bridge.get("provenance", {}))
+        record = observe(graph, statement, metadata, discriminator=bridge.get("record") or bridge["via"],
+                         materialized=verified)
         graph.add((record, RDF.type, PROV.Entity))
-        graph.add((record, RDFS.label, Literal("%s %s %s (%s)" % (subj, pred, obj, bridge["via"]))))
-        graph.add((record, PROV.wasGeneratedBy, EXTRACTOR))
-        graph.add((record, PROV.hadPrimarySource, URIRef(source_graph)))
-        graph.add((record, CTX.confidence, Literal(1.0)))
-        graph.add((record, CTX.factType, Literal("deterministic")))
+        graph.add((record, CTX.bridgeStatus, Literal("verified" if verified else "candidate")))
+        if bridge.get("record"):
+            graph.add((record, PROV.wasDerivedFrom, bridge["record"]))
     return graph
 
 
-def insert_bridges(store, bridges: list, source_graph: str = "urn:union") -> int:
-    """Load bridge edges + records into the store's urn:bridges graph."""
-    from pyoxigraph import NamedNode, Quad
+def reviewed_evidence(path, graph):
+    """Import typed human-reviewed mappings with a checked source-line quotation."""
+    path = Path(path)
+    reviews = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(reviews, list):
+        raise ValueError("reviewed bridge manifest must contain a JSON array")
+    result = Graph()
+    for i, row in enumerate(reviews, 1):
+        try:
+            name = row["predicate"]
+            source_type, targets = (BRIDGE_TYPES | ADDITIONAL_TYPES)[name]
+            subject, target = URIRef(row["subject"]), URIRef(row["object"])
+            if subject == target or not _typed(graph, subject, source_type) or not _typed(graph, target, targets):
+                raise ValueError("endpoints must be distinct resources of the expected types")
+            source = (path.parent / row["source"]).resolve()
+            line = row["line"]
+            quotation = row["quote"].strip()
+            reviewer = row["reviewed_by"].strip()
+            lines = source.read_text(encoding="utf-8").splitlines()
+            if type(line) is not int or not 1 <= line <= len(lines) or not quotation or quotation not in lines[line - 1]:
+                raise ValueError("quotation does not match the requested source line")
+            if not reviewer:
+                raise ValueError("reviewed_by is required")
+            triple = subject, CTX[name], target
+            result.add(triple)
+            metadata = evidence(CTX.BridgeReview, source.as_uri(), utc_now(), 1.0, "deterministic",
+                                f"line {line}", atLine=line, evidenceText=quotation, reviewedBy=reviewer)
+            observation = observe(result, triple, metadata, discriminator=path.resolve().as_uri())
+            result.add((observation, PROV.wasDerivedFrom, URIRef(path.resolve().as_uri())))
+        except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
+            raise ValueError(f"reviewed bridge row {i}: {exc}") from exc
+    return result
 
-    from .contract_store import _node
 
-    target = NamedNode(BRIDGES_GRAPH)
-    count = 0
-    for subj, pred, obj in bridges_graph(bridges, source_graph):
-        store._store.add(Quad(_node(subj), _node(pred), _node(obj), target))
-        count += 1
-    store._store.flush()
-    return count
+def insert_bridges(store, bridges: list, source_graph: str = "urn:union", *, legacy_candidates=False) -> int:
+    return store.load_graph(bridges_graph(bridges, source_graph, legacy_candidates=legacy_candidates), BRIDGES_GRAPH)

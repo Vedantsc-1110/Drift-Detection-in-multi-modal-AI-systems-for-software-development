@@ -1,0 +1,8 @@
+{
+  "agent_id": "orders",
+  "name": "Orders agent",
+  "role": "Implement order history",
+  "project": "http://context.example.org/Project/finpay",
+  "task": "http://context.example.org/ordersTask",
+  "entities": ["http://context.example.org/ordersModule"]
+}

@@ -76,5 +76,8 @@ def test_every_property_declared(ontology):
 def test_domains_ranges_match_section_31(ontology):
     for prop, (domain, range) in DOMAINS_RANGES.items():
         subj = rdflib.URIRef(CTX + prop)
-        assert (subj, RDFS.domain, rdflib.URIRef(CTX + domain)) in ontology, prop
-        assert (subj, RDFS.range, rdflib.URIRef(CTX + range)) in ontology, prop
+        for field, legacy_type in ((RDFS.domain, domain), (RDFS.range, range)):
+            constraint = ontology.value(subj, field)
+            members = ontology.value(constraint, OWL.unionOf)
+            options = set(ontology.items(members)) if members else {constraint}
+            assert rdflib.URIRef(CTX + legacy_type) in options, prop

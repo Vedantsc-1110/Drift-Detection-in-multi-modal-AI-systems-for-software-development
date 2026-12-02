@@ -6,6 +6,10 @@
 > [implementation status](implementation-status.md) and [the run guide](../HowToRun.md).
 
 Schema: `ontology/context-ontology.ttl` (RDF/OWL, Turtle). Namespace `ofbiz: = http://example.org/ofbiz/0.1/`
+
+This page describes the historical OFBiz vocabulary. See the
+[canonical graph, migration and validation guide](contract-graph.md) for
+the seven source partitions and current assertion evidence.
 (placeholder — replace with the research namespace before publication).
 Provenance aligns with PROV-O: `definedIn` / `hasSourceArtifact` are sub-properties of `prov:wasDerivedFrom`;
 `SourceArtifact` is a `prov:Entity`.

@@ -77,17 +77,16 @@ graphs and agent-snapshot graphs (see §7).
 
 ## 5. Fact metadata contract and implementation limits
 
-The fields below are the intended metadata envelope. Most current contract
-writers attach them to a subject rather than reifying every assertion. Presence
-checks vary: `ContractStore.verify_metadata` requires confidence, factType,
-wasGeneratedBy, and hadPrimarySource, but does not enforce all fields below.
-Do not infer per-triple evidence coverage from that check. The older baseline
-uses another namespace and metadata scheme.
+Native writers attach evidence to individual RDF statements in their source
+partition. Subject-level metadata supports existing readers. Use
+`ContractStore.validate_assertions` for statement coverage and contract checks.
+The older baseline uses another namespace and metadata scheme. See the
+[normalization and evidence guide](docs/contract-graph.md).
 
 - ctx:confidence     : xsd:decimal. 1.0 for deterministic facts;
                        0.0–1.0 for probabilistic facts.
 - ctx:factType       : string, "deterministic" or "probabilistic".
-- ctx:extractedBy    : string, e.g. "llama-3.3-70b", "qwen3.5:4b" (probabilistic only).
+- ctx:extractedBy    : string model or extractor label (probabilistic outputs).
 - ctx:supportType    : DIRECT | INDIRECT | SYNTHETIC | UNRESOLVED
                        (probabilistic document facts only, §2.2).
 - prov:wasGeneratedBy: one of ctx:TreeSitterExtractor, ctx:GroqLLMExtractor,
@@ -96,6 +95,24 @@ uses another namespace and metadata scheme.
 - ctx:sourceLocation : "line 142" or "section 3.2" style string.
 - ctx:sourceHash     : SHA-256 hex of the source file/content (Part 1, Part 4).
 - prov:generatedAtTime: ISO-8601 timestamp, e.g. "2026-09-22T10:30:00Z".
+- prov:atTime        : extraction timestamp on the statement witness.
+
+Enterprise DOCX and PDF extraction writes a `ctx:ProbabilisticClaim` for each
+validated semantic assertion in `urn:document_semantic`. `ctx:fromDocument`
+identifies the document and `ctx:documentName` carries the display name.
+`ctx:documentEvidence` is an RDF JSON array with the verified quotation, span
+ID, page when available, section, paragraph and location. Each assertion also
+carries its source file URI, support, confidence, extractor and model.
+UNRESOLVED assertions remain available for review through their claim records.
+`ctx:syntheticDocument` marks corpus origin on the document resource.
+
+CUAD contracts carry the source revision, checksum, publisher, license and
+contract identifier. Annotated clauses retain question IDs and zero-based
+character offsets into `ctx:sourceText`. SEC filing records retain the
+accession, primary document URI, issuer and filing dates. `ctx:hasSection`
+and `ctx:hasRiskFactor` link to extracted text. Selected inline XBRL
+observations carry their original lexical value and context in
+`ctx:financialEvidence`.
 
 ## 6. Output Files
 
@@ -146,21 +163,62 @@ artifacts retain the named-graph boundaries described by this contract.
 
 - Bridge edges are stored in `urn:bridges`, written by Part 3. The seven graphs
   in section 4 remain the extraction source graphs.
-- `ctx:relatedTo` is used by document bridge rules but is not formally declared
-  in the current contract ontology. `ctx:assignedTo` is followed when supplied
-  to traversal but has no complete agent lifecycle/schema here. These are gaps,
-  not evidence that the Revision 2 agent ontology exists.
+- `ctx:relatedTo` links documents. `ctx:relatesTo` describes structural entity
+  relationships. `ctx:assignedTo` is followed when supplied to traversal.
 - Agent C's exact fixture score uses high criticality, signature break, 3+-hop
   directness, and assumption/constraint/conflicting flags true: 0.12 + 0.35 +
   0.05 + 0.10 + 0.10 + 0.10 = 0.82. No weights were changed.
-- Corroboration is `max(raw, 0.95)` on normalized triple matches; unmatched
-  scores clamp to 0.70–0.85. Confidence is not calibrated truth probability.
-- Timestamp predicate: `prov:generatedAtTime`. Turtle files contain triples,
-  with named graph assignment at load time.
-- Fixture graph IDs: `urn:version_n`, `urn:version_n1`, and
-  `urn:agent_snapshot_A/B/C`. Stored version history is Turtle plus SQLite;
-  comparison named graphs are temporary rdflib datasets.
-- Snapshot registration is currently a caller-supplied mapping of agent names
-  to graphs. Remediation values are recommendations, not executed actions.
-- The implemented levels are the five in section 7. The Word proposal's sixth
-  level, RESTART, and its specialized drift-type workflows are still absent.
+- Current scoring uses a verified canonical relationship. The original model score,
+  adjusted score, evidence and model identity are retained on assertion records.
+  See the [confidence policy](docs/probabilistic-layer.md#evidence-and-scoring-policy).
+- Assertion evidence uses `prov:atTime`. Compatibility stamps also keep
+  `prov:generatedAtTime`. Named graphs are assigned at Turtle load time.
+- The historical fixture API uses `urn:version_n`, `urn:version_n1`, and
+  `urn:agent_snapshot_A/B/C`, Turtle history, and the five score thresholds
+  in section 7.
+- The [Revision 2 runtime](docs/agent-context-drift.md) uses persistent
+  ground truth, per-agent checkpoint graphs and the six-level decision
+  table. Its recommendations are applied to agent context by acknowledgment.
+
+## OFBiz structural extraction extensions
+
+The three-module extractor writes the same `ofbiz_structural.ttl` for
+`urn:ofbiz_structural`. The additive terms live in
+[`ontology/contract-ontology.ttl`](ontology/contract-ontology.ttl). They cover
+controller events, responses, views and servlet patterns, Gradle declarations
+and build modules, JVM call sites and imports, and FreeMarker templates.
+
+Service and entity IRIs retain their established name-based form. XML
+observations use `ctx:ExtractionObservation`, link to their canonical resource
+with `prov:specializationOf` where available, and preserve the extracted
+properties as RDF JSON. Relationship observations carry RDF statement terms.
+The source file, line, XPath, hash and extraction method belong to each
+observation. Duplicate declarations can share a canonical service or entity
+while retaining distinct observation records. Call sites, overloads and
+controller declarations use source-qualified IDs to avoid collisions across
+files and declaration sites.
+
+References within the extracted scope can link to existing graph resources.
+Unresolved controller, Gradle and template references retain their source text
+where the corresponding relationship permits literals. A static dependency or
+call record describes the source declaration or call site. Runtime behavior
+requires separate evidence.
+
+
+## Workflow extraction extensions
+
+Airflow emits `ctx:hasTask` for membership, `ctx:dependsOn` from the downstream
+task to its upstream prerequisite, and `ctx:hasDownstream` in the reverse
+direction. `ctx:usesCallable` links documented Python functions. Task IDs are
+scoped to a DAG, and schedule status distinguishes static, manual, unresolved,
+and unspecified schedules.
+
+GitHub Actions uses `ctx:hasJob`, `ctx:hasStep`, `ctx:triggeredBy`, and
+`ctx:dependsOn`. Repeated step labels get separate resources by step position.
+When workflow names repeat, source paths scope each workflow and its children.
+Configuration uses JSON literals in `ctx:automationConfiguration` and
+`ctx:triggerConfiguration`. `ctx:environmentVariable`, `ctx:referencesEnv`, and
+`ctx:usesSecret` hold names. `ctx:runCommand` holds a redacted shell summary.
+
+Relationship observations in both graphs carry the source location, extractor,
+and source hash. See [workflow extraction syntax and limits](HowToRun.md#extract-airflow-and-github-actions-workflows).

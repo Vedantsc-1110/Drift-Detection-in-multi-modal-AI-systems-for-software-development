@@ -132,7 +132,12 @@ def test_create_invoice_matches_section_721_shape(serialized):
     svc = CTX["Service/createInvoice"]
     assert (svc, rdflib.RDF.type, CTX.Service) in graph
     assert (svc, CTX.engine, rdflib.Literal("java")) in graph
-    assert next(graph.objects(svc, CTX.implementedBy), None) is not None
+    binding = next(graph.objects(svc, CTX.implementedBy), None)
+    if binding is not None:
+        assert (binding, rdflib.RDF.type, CTX.JavaMethod) in graph
+    else:
+        stated = next(graph.objects(svc, CTX.implementationReference), None)
+        assert stated is not None and "#" in str(stated)
     params = set(graph.objects(svc, CTX.hasInputParam)) | set(graph.objects(svc, CTX.hasOutputParam))
     assert params, "expected hasInputParam/hasOutputParam on createInvoice"
     assert any("invoiceTypeId" in str(p) for p in graph.objects(svc, CTX.hasInputParam))

@@ -1,0 +1,13 @@
+{
+  "source": "Manually selected in-scope declarations from Apache OFBiz release 24.09.07. Each declaration is independently checked in its cited XML before scoring.",
+  "declarations": [
+    ["applications/order/servicedef/services.xml", "service", "findOrders"],
+    ["applications/order/servicedef/services_quote.xml", "service", "createQuote"],
+    ["applications/accounting/servicedef/services_invoice.xml", "service", "createInvoice"],
+    ["applications/party/servicedef/services.xml", "service", "createPartyGroup"],
+    ["applications/party/servicedef/services.xml", "service", "updatePerson"],
+    ["applications/datamodel/entitydef/order-entitymodel.xml", "entity", "OrderType"],
+    ["applications/datamodel/entitydef/accounting-entitymodel.xml", "entity", "InvoiceItem"],
+    ["applications/datamodel/entitydef/party-entitymodel.xml", "entity", "PartyRole"]
+  ]
+}

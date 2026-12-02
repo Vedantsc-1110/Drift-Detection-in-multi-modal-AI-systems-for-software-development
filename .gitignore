@@ -41,7 +41,7 @@ outputs/demo-*/
 # Full Apache OFBiz source tree (pinned read-only at dataset/apache-ofbiz-24.09.07,
 # ~114 MB; NOT redistributed — manifests + deterministic extracted artifacts in
 # outputs-deps/ are versioned instead)
-dataset/apache-ofbiz-24.09.07/
+dataset/apache-ofbiz-24.09.07
 
 # Build / packaging artifacts (regenerable, standard Python ignores)
 .gradle/

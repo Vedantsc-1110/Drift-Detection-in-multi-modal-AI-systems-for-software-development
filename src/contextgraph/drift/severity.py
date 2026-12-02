@@ -73,3 +73,15 @@ def verdict(has_diff: bool, **factors) -> dict:
     result = score(**factors)
     result["rule"] = "factor-sum"
     return result
+
+
+def explain(inputs, origins, category, evidence):
+    """Apply the legacy project weights independently of Revision 2 path severity."""
+    result = score(**inputs)
+    result["contributions"] = {key: round(result["factors"][key] * WEIGHTS[key], 9) for key in WEIGHTS}
+    result["inputs"] = dict(inputs)
+    result["origins"] = dict(origins)
+    result["category"] = category
+    result["evidence"] = evidence
+    result["score_policy"] = "CONTRACT.md six-factor heuristic"
+    return result

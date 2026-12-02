@@ -7,10 +7,13 @@ exports per-graph Turtle. No network access.
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
+from threading import RLock
 
 import rdflib
-from pyoxigraph import NamedNode, Quad, Store
+from pyoxigraph import NamedNode, Quad, QueryBoolean, QueryTriples, Store
+from rdflib.namespace import PROV as PROV_TERMS, RDF
 
 CTX = "http://context.example.org/"
 PROV = "http://www.w3.org/ns/prov#"
@@ -48,18 +51,56 @@ class ContractStore:
         self.path = Path(path)
         self.path.mkdir(parents=True, exist_ok=True)
         self._store = Store(str(self.path))
+        self._context_lock = RLock()
 
     def load_file(self, ttl_path, graph_uri: str) -> int:
         """Parse Turtle with rdflib, add quads to graph_uri. Returns count."""
         graph = rdflib.Graph()
         graph.parse(str(ttl_path), format="turtle")
+        return self.load_graph(graph, graph_uri)
+
+    def load_graph(self, graph, graph_uri):
+        from .assertions import CTX
+
         target = NamedNode(graph_uri)
-        count = 0
-        for subj, pred, obj in sorted(graph, key=lambda t: tuple(str(x) for x in t)):
-            self._store.add(_quad(subj, pred, obj, target))
-            count += 1
+        self._store.add_graph(target)
+        existing = {quad.subject.value for quad in self._store.quads_for_pattern(
+            None, _node(RDF.type), _node(RDF.Statement), target)
+            if quad.subject.value.startswith(str(CTX["Assertion/"]))}
+        time_fields = {PROV_TERMS.atTime, PROV_TERMS.generatedAtTime}
+        skip = set()
+        for predicate in time_fields:
+            for subject, value in graph.subject_objects(predicate):
+                if str(subject) not in existing or not isinstance(value, rdflib.Literal):
+                    continue
+                # Read prior metadata before opening Oxigraph's write transaction.
+                times = list(graph.objects(subject, predicate))
+                prior = list(self._store.quads_for_pattern(_node(subject), _node(predicate), None, target))
+                incoming = value.toPython()
+                previous = _rdflib(prior[0].object).toPython() if len(prior) == 1 else None
+                if (len(times) == 1 and isinstance(incoming, datetime) and incoming.tzinfo
+                        and isinstance(previous, datetime) and previous.tzinfo):
+                    skip.add((subject, predicate, value))
+        self._store.extend(_quad(*triple, target) for triple in graph
+                           if triple not in skip)
         self._store.flush()
-        return count
+        return len(graph)
+
+    def graph(self, graph_uri):
+        target = NamedNode(graph_uri)
+        graph = rdflib.Graph()
+        for quad in self._store.quads_for_pattern(None, None, None, target):
+            graph.add((_rdflib(quad.subject), _rdflib(quad.predicate), _rdflib(quad.object)))
+        return graph
+
+    def validate_assertions(self):
+        from .contract_validate import validate_partitions
+
+        operational = {"urn:ground_truth", "urn:context_registry", "urn:spec_registry",
+                       "urn:context_ontology", "urn:context_shapes"}
+        return validate_partitions({uri: self.graph(uri) for uri in self.graphs()
+                                    if uri not in operational and not uri.startswith(
+                                        ("urn:truth-version:", "urn:agent:"))})
 
     def load_directory(self, directory) -> dict:
         """Load every §4 file found in directory. Returns {graph: count}."""
@@ -72,7 +113,7 @@ class ContractStore:
         return result
 
     def graphs(self) -> list:
-        return sorted({_bare(q.graph_name) for q in self._store if _bare(q.graph_name).startswith("urn:")})
+        return sorted(_bare(graph) for graph in self._store.named_graphs() if _bare(graph).startswith("urn:"))
 
     def count(self, graph_uri: str | None = None) -> int:
         if graph_uri is None:
@@ -82,6 +123,11 @@ class ContractStore:
 
     def sparql(self, query: str) -> list:
         result = self._store.query(query)
+        if isinstance(result, QueryBoolean):
+            return [{"boolean": bool(result)}]
+        if isinstance(result, QueryTriples):
+            return [{"subject": _value(row.subject), "predicate": _value(row.predicate),
+                     "object": _value(row.object)} for row in result]
         var_names = [v.value for v in result.variables]
         return [{name: _value(terms[i]) for i, name in enumerate(var_names)} for terms in (list(s) for s in result)]
 
@@ -126,7 +172,9 @@ class ContractStore:
         self._store.flush()
 
     def close(self):
-        self._store.flush()
+        if self._store is not None:
+            self._store.flush()
+            self._store = None
 
 
 def _quad(subj, pred, obj, graph_name: NamedNode) -> Quad:
@@ -153,8 +201,10 @@ def _rdflib(term):
     if isinstance(term, BlankNode):
         return rdflib.BNode(term.value)
     if isinstance(term, Literal):
+        if term.language:
+            return rdflib.Literal(term.value, lang=term.language)
         datatype = rdflib.URIRef(term.datatype.value) if term.datatype else None
-        return rdflib.Literal(term.value, datatype=datatype, lang=term.language or None)
+        return rdflib.Literal(term.value, datatype=datatype)
     if isinstance(term, OxNamed):
         return rdflib.URIRef(term.value)
     return rdflib.Literal(str(term))

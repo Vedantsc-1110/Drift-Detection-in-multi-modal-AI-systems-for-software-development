@@ -1,0 +1,8 @@
+{
+  "agent_id": "catalog",
+  "name": "Catalog agent",
+  "role": "Implement catalog search",
+  "project": "http://context.example.org/Project/finpay",
+  "task": "http://context.example.org/catalogTask",
+  "entities": ["http://context.example.org/catalogModule"]
+}

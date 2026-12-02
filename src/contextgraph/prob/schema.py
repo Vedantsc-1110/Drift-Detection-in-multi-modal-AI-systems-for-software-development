@@ -22,7 +22,7 @@ def validate(data) -> list:
     if ev is not None and not (isinstance(ev, list) and ev and all(isinstance(x, str) and x.strip() for x in ev)):
         errors.append("evidence must be a non-empty list of non-empty strings")
     conf = data.get("confidence")
-    if conf is not None and not (isinstance(conf, (int, float)) and not isinstance(conf, bool) and 0.0 <= float(conf) <= 1.0):
+    if conf is not None and not (isinstance(conf, (int, float)) and not isinstance(conf, bool) and 0.0 <= conf <= 1.0):
         errors.append("confidence must be a number in [0, 1]")
     if data.get("extractionType") != EXTRACTION_TYPE:
         errors.append("extractionType must be exactly %r" % EXTRACTION_TYPE)

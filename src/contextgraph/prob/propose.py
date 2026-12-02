@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import datetime
-import json
 
 from . import prompts
-from .schema import EXTRACTION_TYPE, is_valid, validate
+from .corroboration import corroborate
+from .json_validator import validate_response
+from .router import extract_response
+from .schema import EXTRACTION_TYPE
 
 
 def collect_example_services(facts, source_file: str):
@@ -37,41 +39,36 @@ def _utcnow():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def propose(client, services, model_name: str, now=None):
-    """Call the model; return (facts, errors). Facts are status=proposed."""
-    raw = client.complete_json(prompts.SYSTEM, prompts.build_user_prompt(services))
-    try:
-        items = json.loads(raw)
-    except Exception as exc:
-        return [], ["model output is not valid JSON: %s" % exc]
-    if isinstance(items, dict):
-        items = [items]
-    if not isinstance(items, list):
-        return [], ["model output must be a JSON array"]
+def _sidecar_validation(raw, model):
+    result = validate_response(raw, model, allow_single=True)
+    allowed = []
+    for claim in result["claims"]:
+        if claim["predicate"] not in prompts.ALLOWED_PREDICATES:
+            result["errors"].append("claim predicate outside controlled vocabulary")
+        elif not claim["evidence"] or not all(item.strip() for item in claim["evidence"]):
+            result["errors"].append("claim lacks source evidence")
+        else:
+            allowed.append(claim)
+    result["claims"] = allowed
+    return result
+
+
+def propose_result(client, services, model_name="", now=None, *, deterministic=None):
+    """Use shared routing and scoring, retaining the sidecar review fields."""
+    response = extract_response(client, prompts.SYSTEM, prompts.build_user_prompt(services),
+                                validator=_sidecar_validation, fallback_name=model_name)
+    metadata = {key: response[key] for key in ("model", "provider", "model_id")}
     now = now or _utcnow()
-    facts, errors = [], []
-    for i, item in enumerate(items):
-        if not isinstance(item, dict):
-            errors.append("item %d: not an object" % i)
-            continue
-        fact = {
-            "subject": item.get("subject", ""),
-            "predicate": item.get("predicate", ""),
-            "object": item.get("object", ""),
-            "evidence": item.get("evidence", []),
-            "confidence": item.get("confidence"),
-            "model": model_name,
-            "promptVersion": prompts.PROMPT_VERSION,
-            "extractionType": EXTRACTION_TYPE,
-            "status": "proposed",
-            "extractedAt": now,
-        }
-        problems = validate(fact)
-        if problems:
-            errors.append("item %d: %s" % (i, "; ".join(problems)))
-            continue
-        if fact["predicate"] not in prompts.ALLOWED_PREDICATES:
-            errors.append("item %d: predicate outside controlled vocabulary" % i)
-            continue
-        facts.append(fact)
-    return facts, errors
+    claims = [{**claim, **metadata} for claim in response["claims"]]
+    facts = [
+        {**claim, "promptVersion": prompts.PROMPT_VERSION, "extractionType": EXTRACTION_TYPE,
+         "status": "proposed", "extractedAt": now}
+        for claim in corroborate(claims, deterministic)
+    ]
+    return facts, response
+
+
+def propose(client, services, model_name="", now=None, *, deterministic=None):
+    """Original public return shape, (proposals, errors)."""
+    facts, response = propose_result(client, services, model_name, now, deterministic=deterministic)
+    return facts, response["errors"]

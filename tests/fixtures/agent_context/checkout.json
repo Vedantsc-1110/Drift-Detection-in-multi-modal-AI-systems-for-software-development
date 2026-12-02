@@ -1,0 +1,8 @@
+{
+  "agent_id": "checkout",
+  "name": "Checkout agent",
+  "role": "Implement checkout",
+  "project": "http://context.example.org/Project/finpay",
+  "task": "http://context.example.org/checkoutTask",
+  "entities": ["http://context.example.org/checkoutModule"]
+}

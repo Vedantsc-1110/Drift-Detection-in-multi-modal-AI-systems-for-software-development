@@ -1,0 +1,11 @@
+@prefix ctx: <http://context.example.org/> .
+
+ctx:checkoutTask a ctx:Task .
+ctx:ordersTask a ctx:Task .
+ctx:catalogTask a ctx:Task .
+ctx:checkoutModule a ctx:CodeModule ; ctx:dependsOn ctx:paymentModule .
+ctx:ordersModule a ctx:CodeModule ; ctx:dependsOn ctx:checkoutModule .
+ctx:catalogModule a ctx:CodeModule ; ctx:hasVersion 1 .
+ctx:paymentModule a ctx:CodeModule ; ctx:hasVersion 2 ; ctx:providesAPI ctx:paymentAPI ;
+    ctx:definedIn <file:///payment.py> .
+ctx:paymentAPI a ctx:API ; ctx:returns "TransactionResult" .

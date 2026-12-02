@@ -9,7 +9,7 @@
 # =============================================================================
 # Contract ontology (CONTRACT.md §2–§3, proposal §7.2 3.1).
 # Companion to context-ontology.ttl (ofbiz: prototype vocabulary): this file
-# declares EXACTLY the shared contract surface. Domains/ranges below repeat
+# declares the shared contract and its structural extraction extensions. Domains/ranges below repeat
 # §3.1 verbatim; extractor-used properties carry no domain/range beyond what
 # §3.1 states (see rdfs:comment on each).
 # =============================================================================
@@ -55,22 +55,25 @@ ctx:calls a owl:ObjectProperty ;
     rdfs:domain ctx:JavaMethod ; rdfs:range ctx:JavaMethod .
 ctx:implementedBy a owl:ObjectProperty ;
     rdfs:label "implementedBy" ; rdfs:comment "§3.1 declared (CONTRACT.md §3)." ;
-    rdfs:domain ctx:Service ; rdfs:range ctx:JavaMethod .
+    rdfs:domain [ a owl:Class ; owl:unionOf (ctx:Service ctx:Requirement) ] ;
+    rdfs:range [ a owl:Class ; owl:unionOf (ctx:JavaMethod ctx:CodeModule ctx:Module ctx:BuildModule ctx:Service ctx:API) ] .
 ctx:hasField a owl:ObjectProperty ;
     rdfs:label "hasField" ; rdfs:comment "§3.1 declared (CONTRACT.md §3)." ;
-    rdfs:domain ctx:Entity ; rdfs:range ctx:Field .
+    rdfs:domain [ a owl:Class ; owl:unionOf (ctx:Entity ctx:ViewEntity) ] ; rdfs:range ctx:Field .
 ctx:relatesTo a owl:ObjectProperty ;
     rdfs:label "relatesTo" ; rdfs:comment "§3.1 declared (CONTRACT.md §3)." ;
-    rdfs:domain ctx:Entity ; rdfs:range ctx:Entity .
+    rdfs:domain [ a owl:Class ; owl:unionOf (ctx:Entity ctx:ViewEntity ctx:Relation) ] ;
+    rdfs:range [ a owl:Class ; owl:unionOf (ctx:Entity ctx:ViewEntity) ] .
 ctx:invokesService a owl:ObjectProperty ;
     rdfs:label "invokesService" ; rdfs:comment "§3.1 declared (CONTRACT.md §3)." ;
     rdfs:domain ctx:Task ; rdfs:range ctx:Service .
 ctx:constrains a owl:ObjectProperty ;
     rdfs:label "constrains" ; rdfs:comment "§3.1 declared (CONTRACT.md §3)." ;
-    rdfs:domain ctx:Policy ; rdfs:range ctx:Service .
+    rdfs:domain [ a owl:Class ; owl:unionOf (ctx:Policy ctx:DesignDecision ctx:Constraint) ] ;
+    rdfs:range [ a owl:Class ; owl:unionOf (ctx:Service ctx:API ctx:CodeModule) ] .
 ctx:mentionsEntity a owl:ObjectProperty ;
     rdfs:label "mentionsEntity" ; rdfs:comment "§3.1 declared (CONTRACT.md §3)." ;
-    rdfs:domain ctx:Document ; rdfs:range ctx:Entity .
+    rdfs:domain [ a owl:Class ; owl:unionOf (ctx:Document ctx:Contract ctx:Clause) ] ; rdfs:range ctx:Entity .
 ctx:hasClause a owl:ObjectProperty ;
     rdfs:label "hasClause" ; rdfs:comment "§3.1 declared (CONTRACT.md §3)." ;
     rdfs:domain ctx:Contract ; rdfs:range ctx:Clause .
@@ -79,10 +82,10 @@ ctx:belongsToConcept a owl:ObjectProperty ;
     rdfs:domain ctx:Service ; rdfs:range ctx:BusinessConcept .
 ctx:referencesModule a owl:ObjectProperty ;
     rdfs:label "referencesModule" ; rdfs:comment "§3.1 declared (CONTRACT.md §3)." ;
-    rdfs:domain ctx:Filing ; rdfs:range ctx:Module .
+    rdfs:domain ctx:Filing ; rdfs:range [ a owl:Class ; owl:unionOf (ctx:Module ctx:BuildModule) ] .
 ctx:mentionsProcess a owl:ObjectProperty ;
     rdfs:label "mentionsProcess" ; rdfs:comment "§3.1 declared (CONTRACT.md §3)." ;
-    rdfs:domain ctx:Section ; rdfs:range ctx:Service .
+    rdfs:domain [ a owl:Class ; owl:unionOf (ctx:Section ctx:Filing) ] ; rdfs:range ctx:Service .
 
 # ---------------- Extractor-used object properties (§3, no §3.1 domain/range) ----------------
 
@@ -111,3 +114,273 @@ ctx:confidence a owl:DatatypeProperty ; rdfs:label "confidence" ; rdfs:comment "
 ctx:factType a owl:DatatypeProperty ; rdfs:label "factType" ; rdfs:comment "Used by extractors (CONTRACT.md §3)." ; rdfs:range xsd:string .
 ctx:extractedBy a owl:DatatypeProperty ; rdfs:label "extractedBy" ; rdfs:comment "Used by extractors (CONTRACT.md §3)." ; rdfs:range xsd:string .
 ctx:supportType a owl:DatatypeProperty ; rdfs:label "supportType" ; rdfs:comment "Used by extractors (CONTRACT.md §3)." ; rdfs:range xsd:string .
+
+# OFBiz structural extraction extensions
+ctx:BuildModule a owl:Class ; rdfs:subClassOf ctx:Module .
+ctx:ServiceParam a owl:Class .
+ctx:ViewEntity a owl:Class ; rdfs:subClassOf ctx:Entity .
+ctx:ViewAlias a owl:Class ; rdfs:subClassOf ctx:Field .
+ctx:Relation a owl:Class .
+ctx:Condition a owl:Class .
+ctx:ECAAction a owl:Class .
+ctx:Route a owl:Class .
+ctx:ControllerEvent a owl:Class .
+ctx:ControllerView a owl:Class .
+ctx:ControllerResponse a owl:Class .
+ctx:ControllerInclude a owl:Class .
+ctx:UrlPattern a owl:Class .
+ctx:ModuleDependency a owl:Class .
+ctx:Import a owl:Class .
+ctx:Call a owl:Class .
+ctx:Template a owl:Class .
+ctx:TemplateReference a owl:Class .
+ctx:Component a owl:Class .
+ctx:ResourceLoader a owl:Class .
+ctx:ComponentResource a owl:Class .
+ctx:Webapp a owl:Class .
+ctx:EntityExtension a owl:Class .
+ctx:ExtractionObservation a owl:Class ; rdfs:subClassOf prov:Entity .
+
+ctx:sourceXPath a owl:DatatypeProperty .
+ctx:sourceColumn a owl:DatatypeProperty .
+ctx:extractionMethod a owl:DatatypeProperty .
+ctx:paramType a owl:DatatypeProperty .
+ctx:mode a owl:DatatypeProperty .
+ctx:fieldType a owl:DatatypeProperty .
+ctx:isPrimaryKey a owl:DatatypeProperty .
+ctx:relationType a owl:DatatypeProperty .
+ctx:keyMap a owl:DatatypeProperty .
+ctx:triggerEntity a owl:DatatypeProperty .
+ctx:triggerService a owl:DatatypeProperty .
+ctx:operation a owl:DatatypeProperty .
+ctx:event a owl:DatatypeProperty .
+ctx:condField a owl:DatatypeProperty .
+ctx:condOperator a owl:DatatypeProperty .
+ctx:condValue a owl:DatatypeProperty .
+ctx:uri a owl:DatatypeProperty .
+ctx:eventType a owl:DatatypeProperty .
+ctx:eventInvoke a owl:DatatypeProperty .
+ctx:mappingPath a owl:DatatypeProperty .
+ctx:mappingType a owl:DatatypeProperty .
+ctx:contentType a owl:DatatypeProperty .
+ctx:servletName a owl:DatatypeProperty .
+ctx:mountPoint a owl:DatatypeProperty .
+ctx:dependsOnModule a owl:DatatypeProperty .
+ctx:configuration a owl:DatatypeProperty .
+ctx:dependencyKind a owl:DatatypeProperty .
+ctx:buildModule a owl:DatatypeProperty .
+ctx:returnType a owl:DatatypeProperty .
+ctx:hasParam a owl:DatatypeProperty .
+ctx:receiver a owl:DatatypeProperty .
+ctx:calleeName a owl:DatatypeProperty .
+ctx:importAlias a owl:DatatypeProperty .
+ctx:staticImport a owl:DatatypeProperty .
+ctx:qualifiedName a owl:DatatypeProperty .
+ctx:sourceLanguage a owl:DatatypeProperty .
+ctx:runCommand a owl:DatatypeProperty .
+ctx:usesSecret a owl:DatatypeProperty .
+ctx:classDependency a owl:DatatypeProperty .
+ctx:referencesField a owl:DatatypeProperty .
+ctx:inDAG a owl:ObjectProperty .
+ctx:callsService a owl:ObjectProperty .
+ctx:hasEvent a owl:ObjectProperty .
+ctx:hasCondition a owl:ObjectProperty .
+ctx:hasAction a owl:ObjectProperty .
+ctx:hasResponse a owl:ObjectProperty .
+ctx:hasDependency a owl:ObjectProperty .
+ctx:hasMethod a owl:ObjectProperty .
+ctx:hasCall a owl:ObjectProperty .
+ctx:usesImport a owl:ObjectProperty .
+
+# These predicates point to a known in-scope resource or retain the source
+# spelling as a literal when its resource cannot be resolved.
+ctx:referencesService a rdf:Property .
+ctx:rendersView a rdf:Property .
+ctx:referencesTemplate a rdf:Property .
+ctx:includesTemplate a rdf:Property .
+ctx:triggersService a rdf:Property .
+ctx:triggeredOnService a rdf:Property .
+ctx:triggeredOnEntity a rdf:Property .
+ctx:operatesOn a rdf:Property .
+ctx:relationTo a rdf:Property .
+ctx:viewMemberEntity a rdf:Property .
+
+# Airflow and GitHub Actions extraction
+ctx:PythonFunction a owl:Class .
+ctx:dagId a owl:DatatypeProperty .
+ctx:taskId a owl:DatatypeProperty .
+ctx:scheduleKind a owl:DatatypeProperty .
+ctx:description a owl:DatatypeProperty .
+ctx:sourceComment a owl:DatatypeProperty .
+ctx:jobId a owl:DatatypeProperty .
+ctx:stepId a owl:DatatypeProperty .
+ctx:stepIndex a owl:DatatypeProperty .
+ctx:usesWorkflow a owl:DatatypeProperty .
+ctx:automationConfiguration a owl:DatatypeProperty .
+ctx:triggerConfiguration a owl:DatatypeProperty .
+ctx:environmentVariable a owl:DatatypeProperty .
+ctx:referencesEnv a owl:DatatypeProperty .
+ctx:hasJob a owl:ObjectProperty .
+ctx:usesCallable a owl:ObjectProperty .
+ctx:hasDownstream a owl:ObjectProperty .
+
+# Assertion-level probabilistic claims
+ctx:ProbabilisticClaim a owl:Class ; rdfs:subClassOf prov:Entity .
+ctx:claimSubject a owl:DatatypeProperty .
+ctx:claimPredicate a owl:DatatypeProperty .
+ctx:claimObject a owl:DatatypeProperty .
+ctx:originalConfidence a owl:DatatypeProperty .
+ctx:modelProvider a owl:DatatypeProperty .
+ctx:modelId a owl:DatatypeProperty .
+ctx:corroborationStatus a owl:DatatypeProperty .
+ctx:confidencePolicy a owl:DatatypeProperty .
+ctx:canonicalSubject a owl:ObjectProperty .
+ctx:canonicalPredicate a owl:ObjectProperty .
+ctx:canonicalObject a owl:ObjectProperty .
+ctx:supportingEvidence a owl:DatatypeProperty .
+ctx:conflictingEvidence a owl:DatatypeProperty .
+ctx:modelObservations a owl:DatatypeProperty .
+
+# Evidence located in enterprise documents
+ctx:Organization a owl:Class .
+ctx:Person a owl:Class .
+ctx:Role a owl:Class .
+ctx:System a owl:Class .
+ctx:EnterpriseReference a owl:Class .
+ctx:APIReference a owl:Class .
+ctx:TechnicalRequirement a owl:Class .
+ctx:Constraint a owl:Class .
+ctx:Assumption a owl:Class .
+ctx:DesignDecision a owl:Class .
+ctx:ComplianceRequirement a owl:Class .
+ctx:fromDocument a owl:ObjectProperty .
+ctx:documentName a owl:DatatypeProperty .
+ctx:documentEvidence a owl:DatatypeProperty .
+ctx:syntheticDocument a owl:DatatypeProperty .
+ctx:mentionsOrganization a owl:ObjectProperty .
+ctx:mentionsPerson a owl:ObjectProperty .
+ctx:mentionsRole a owl:ObjectProperty .
+ctx:mentionsService a owl:ObjectProperty .
+ctx:mentionsSystem a owl:ObjectProperty .
+ctx:referencesAPI a owl:ObjectProperty .
+ctx:hasRequirement a owl:ObjectProperty .
+ctx:hasConstraint a owl:ObjectProperty .
+ctx:hasAssumption a owl:ObjectProperty .
+ctx:recordsDecision a owl:ObjectProperty .
+ctx:hasComplianceRequirement a owl:ObjectProperty .
+ctx:policy a owl:ObjectProperty .
+ctx:hasPolicy a owl:ObjectProperty .
+ctx:policyRule a owl:ObjectProperty .
+ctx:requiresApproval a owl:ObjectProperty .
+ctx:threshold a owl:ObjectProperty .
+ctx:businessRule a owl:ObjectProperty .
+ctx:hasRule a owl:ObjectProperty .
+ctx:procedure a owl:ObjectProperty .
+ctx:operationalStep a owl:ObjectProperty .
+
+# CUAD and SEC evidence and source metadata
+ctx:FinancialFact a owl:Class .
+ctx:sourceIdentifier a owl:DatatypeProperty .
+ctx:sourceText a owl:DatatypeProperty .
+ctx:datasetVersion a owl:DatatypeProperty .
+ctx:sourceRevision a owl:DatatypeProperty .
+ctx:sourcePublisher a owl:DatatypeProperty .
+ctx:sourceDataset a owl:ObjectProperty .
+ctx:sourceLicense a owl:ObjectProperty .
+ctx:charStart a owl:DatatypeProperty .
+ctx:charEnd a owl:DatatypeProperty .
+ctx:entityRole a owl:DatatypeProperty .
+ctx:mentionsNamedEntity a owl:ObjectProperty .
+ctx:hasParty a owl:ObjectProperty .
+ctx:filedBy a owl:ObjectProperty .
+ctx:cik a owl:DatatypeProperty .
+ctx:ticker a owl:DatatypeProperty .
+ctx:sicCode a owl:DatatypeProperty .
+ctx:industry a owl:DatatypeProperty .
+ctx:filingForm a owl:DatatypeProperty .
+ctx:filingDate a owl:DatatypeProperty .
+ctx:reportingPeriodEnd a owl:DatatypeProperty .
+ctx:hasSection a owl:ObjectProperty .
+ctx:sectionItem a owl:DatatypeProperty .
+ctx:hasRiskFactor a owl:ObjectProperty .
+ctx:financialEvidence a owl:DatatypeProperty .
+ctx:hasFinancialFact a owl:ObjectProperty .
+
+# Assertion and bridge evidence
+ctx:BridgeCandidate a owl:Class .
+ctx:bridgeStatus a owl:DatatypeProperty .
+ctx:reviewedBy a owl:DatatypeProperty .
+ctx:sourcePage a owl:DatatypeProperty ; rdfs:range xsd:integer .
+ctx:sourceSection a owl:DatatypeProperty ; rdfs:range xsd:string .
+ctx:sourceRepository a owl:ObjectProperty .
+ctx:evidenceText a owl:DatatypeProperty .
+ctx:relatedTo a owl:ObjectProperty ; rdfs:domain ctx:Document ; rdfs:range ctx:Document .
+ctx:referencesArtifact a owl:ObjectProperty ;
+    rdfs:domain [ a owl:Class ; owl:unionOf (ctx:Step ctx:Document) ] ;
+    rdfs:range [ a owl:Class ; owl:unionOf (ctx:JavaClass ctx:Template ctx:PythonFunction ctx:Workflow) ] .
+ctx:Fact a owl:Class .
+ctx:implementationReference a owl:DatatypeProperty .
+ctx:relatedEntityName a owl:DatatypeProperty .
+
+# Revision 2 project context and agent checkpoints
+ctx:Project a owl:Class .
+ctx:Specification a owl:Class .
+ctx:Requirement a owl:Class .
+ctx:Agent a owl:Class .
+ctx:CodeModule a owl:Class .
+ctx:API a owl:Class .
+ctx:Environment a owl:Class .
+ctx:Checkpoint a owl:Class .
+ctx:Commit a owl:Class .
+ctx:contains a owl:ObjectProperty ; rdfs:domain ctx:Specification ; rdfs:range ctx:Requirement .
+ctx:implements a owl:ObjectProperty ; rdfs:domain ctx:Task ; rdfs:range ctx:Requirement .
+ctx:assignedTo a owl:ObjectProperty ; rdfs:domain ctx:Agent ; rdfs:range ctx:Task .
+ctx:assumes a owl:ObjectProperty ; rdfs:range ctx:Assumption .
+ctx:about a owl:ObjectProperty ; rdfs:domain ctx:Assumption .
+ctx:value a rdf:Property .
+ctx:assumptionKey a owl:DatatypeProperty .
+ctx:assumptionStatus a owl:DatatypeProperty .
+ctx:canonicalAssumption a owl:ObjectProperty ; rdfs:range ctx:Assumption .
+ctx:supports a owl:ObjectProperty ; rdfs:domain ctx:DesignDecision ; rdfs:range ctx:Requirement .
+ctx:changes a owl:ObjectProperty ; rdfs:domain ctx:Commit ; rdfs:range ctx:CodeModule .
+ctx:observed a owl:ObjectProperty ; rdfs:domain ctx:Checkpoint .
+ctx:supersedes a owl:ObjectProperty .
+ctx:hasVersion a owl:DatatypeProperty .
+ctx:contextVersion a owl:DatatypeProperty .
+ctx:inProject a owl:ObjectProperty ; rdfs:range ctx:Project .
+ctx:applicableComponent a owl:ObjectProperty .
+ctx:requirementText a owl:DatatypeProperty .
+ctx:earsCategory a owl:DatatypeProperty .
+ctx:validationStatus a owl:DatatypeProperty .
+ctx:agentId a owl:DatatypeProperty .
+ctx:agentRole a owl:DatatypeProperty .
+ctx:assignedSpecification a owl:ObjectProperty ; rdfs:range ctx:Specification .
+ctx:relevantEntity a owl:ObjectProperty .
+ctx:relevantService a owl:ObjectProperty .
+ctx:relevantDocument a owl:ObjectProperty .
+ctx:forAgent a owl:ObjectProperty ; rdfs:range ctx:Agent .
+ctx:snapshotComplete a owl:DatatypeProperty ; rdfs:range xsd:boolean .
+ctx:coveredResource a owl:ObjectProperty .
+ctx:missingResource a owl:ObjectProperty .
+ctx:currentGroundTruth a owl:ObjectProperty .
+ctx:currentSpecification a owl:ObjectProperty .
+ctx:currentCheckpoint a owl:ObjectProperty .
+ctx:checkpointNumber a owl:DatatypeProperty .
+ctx:dependsOnAPI a owl:ObjectProperty ; rdfs:range ctx:API .
+ctx:usesEnvironment a owl:ObjectProperty ; rdfs:range ctx:Environment .
+ctx:providesAPI a owl:ObjectProperty ; rdfs:range ctx:API .
+ctx:optionalDependency a owl:ObjectProperty .
+ctx:weakDependency a owl:ObjectProperty .
+ctx:signature a owl:DatatypeProperty .
+ctx:parameter a rdf:Property .
+ctx:returns a rdf:Property .
+ctx:apiMethod a owl:DatatypeProperty .
+ctx:apiEndpoint a owl:DatatypeProperty .
+ctx:contractVersion a owl:DatatypeProperty .
+ctx:scopeDeclaration a owl:DatatypeProperty .
+ctx:scopeGaps a owl:DatatypeProperty .
+ctx:parentContextVersion a owl:ObjectProperty .
+ctx:appliedPatch a owl:ObjectProperty .
+ctx:hasCodeArtifact a owl:ObjectProperty ; rdfs:domain ctx:CodeModule .
+ctx:gitCommit a owl:DatatypeProperty .
+ctx:versionDigest a owl:DatatypeProperty .
