@@ -13,6 +13,7 @@ from pyoxigraph import Literal
 
 from .monitoring import attach_monitoring, current_version, public_graphs
 from .query_budget import QueryBudget
+from .workbench import attach_workbench
 
 DASHBOARD_PATH = Path(__file__).resolve().parent.parent.parent / "dashboard" / "index.html"
 
@@ -135,7 +136,7 @@ def _check_name(service: str) -> None:
 
 
 def create_app(store, *, data_info: dict | None = None, context_registry=None, intent_shapes=None,
-               orchestrator=None, lifespan=None, query_timeout=5.0) -> FastAPI:
+               orchestrator=None, lifespan=None, query_timeout=5.0, source_root=None) -> FastAPI:
     """Build the §4.1 API bound to a ContractStore."""
     app = FastAPI(title="Enterprise Context API", lifespan=lifespan)
     budget = QueryBudget(store, timeout=query_timeout)
@@ -157,7 +158,7 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
 
     @app.get("/", include_in_schema=False)
     def home():
-        return RedirectResponse("/dashboard")
+        return RedirectResponse("/command-center")
 
     @app.get("/graph/summary")
     def graph_summary():
@@ -404,10 +405,15 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
         page = DASHBOARD_PATH.read_text(encoding="utf-8")
         return HTMLResponse(page)
 
+    @app.get("/command-center", response_class=HTMLResponse)
+    def command_center():
+        return HTMLResponse(DASHBOARD_PATH.with_name("command-center.html").read_text(encoding="utf-8"))
+
     @app.get("/assets/{name}", include_in_schema=False)
     def dashboard_asset(name: str):
         # Serve only the authored assets, never arbitrary filesystem paths.
-        if name not in {"dashboard.css", "dashboard.js", "monitoring.js"}:
+        if name not in {"dashboard.css", "dashboard.js", "monitoring.js",
+                        "command-center.css", "command-center.js", "command-graph.js"}:
             raise HTTPException(status_code=404, detail="unknown dashboard asset")
         media_type = "text/css" if name.endswith(".css") else "application/javascript"
         return FileResponse(DASHBOARD_PATH.parent / name, media_type=media_type)
@@ -428,4 +434,5 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
 
         attach_context_routes(app, context_registry, shapes=intent_shapes)
     attach_monitoring(app, store, context_registry, EDGE_PROPS, orchestrator=orchestrator)
+    attach_workbench(app, store, PREFIXES, browse_values, _iri, EDGE_PROPS, source_root)
     return app

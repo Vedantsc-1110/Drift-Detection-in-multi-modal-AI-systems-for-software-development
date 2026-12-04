@@ -1,0 +1,918 @@
+import {compactGraph, family, localName, mountGraph, neighborhood, words} from "./command-graph.js";
+
+const NAV = [
+  ["Workspace", [["overview", "Overview", "grid"], ["sources", "Source Explorer", "file"],
+    ["extraction", "Extraction Studio", "layers"], ["graph", "Knowledge Graph", "graph"]]],
+  ["Operations", [["agents", "Agent Monitoring", "users"], ["drift", "Drift Detection", "pulse"],
+    ["impact", "Impact Analysis", "route"], ["remediation", "Remediation Center", "shield"],
+    ["events", "Event Timeline", "clock"]]],
+  ["Research", [["evaluation", "Evaluation", "chart"]]]
+];
+const ICONS = {
+  grid: "M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z",
+  file: "M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6",
+  layers: "m12 3 9 5-9 5-9-5zm-9 9 9 5 9-5M3 16l9 5 9-5",
+  graph: "M5 16 12 5l7 11-14 0zm0 0v3m14-3v3M12 5v-2",
+  users: "M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-6 8v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-15a3 3 0 0 1 0 6m1 3a4 4 0 0 1 5 4v2",
+  pulse: "M2 12h5l3-7 4 14 3-7h5",
+  route: "M5 5h10a4 4 0 0 1 0 8H9a3 3 0 0 0 0 6h10m-2-2 2 2-2 2",
+  shield: "M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6zM8 12l3 3 5-6",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm0-14v5l3 2",
+  chart: "M3 3v18h18M8 16v-4m4 4V5m4 11V9m4 7v-6",
+  arrow: "M5 12h14m-5-5 5 5-5 5",
+  branch: "M6 4v13m12-9v3a5 5 0 0 1-5 5H6m0 1v3m12-15v3"
+};
+const $ = id => document.getElementById(id);
+const ws = $("workspace");
+let controllers = [];
+let activeRoute;
+let stream;
+let streamTimer;
+let shared;
+let inspectorSelection = 0;
+
+const h = (tag, cls, ...children) => {
+  const element = document.createElement(tag);
+  if (cls) element.className = cls;
+  element.append(...children.flat().filter(child => child !== null && child !== undefined && child !== false));
+  return element;
+};
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", ICONS[name] || ICONS.file);
+  svg.append(path);
+  return svg;
+}
+const fmt = value => value === undefined || value === null || value === "" ? "—" : String(value);
+const number = value => value == null || value === "" ? "—" : Number(value).toLocaleString();
+const pct = value => value == null || value === "" ? "—" : (Number(value) * 100).toLocaleString(undefined, {maximumFractionDigits: 1}) + "%";
+const titleCase = value => {
+  const text = words(value);
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "—";
+};
+const showTime = value => value ? new Date(value).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"}) : "No recorded time";
+const tinyVersion = value => value?.startsWith("git-") ? value.slice(0, 12) : fmt(value);
+const query = (path, params = {}) => {
+  const values = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== "" && value != null));
+  return path + (values.size ? "?" + values.toString() : "");
+};
+const link = (text, view, params, primary = false) => {
+  const a = h("a", primary ? "button primary" : "button", text, icon("arrow"));
+  a.href = query("#" + view, params);
+  return a;
+};
+const button = (text, action, cls = "button") => {
+  const b = h("button", cls, text);
+  b.type = "button";
+  b.addEventListener("click", action);
+  return b;
+};
+const tag = (text, tone = "") => h("span", "tag " + tone, text);
+const empty = text => h("p", "empty", text);
+const busy = text => {
+  const p = h("p", "loading", text);
+  p.setAttribute("role", "status");
+  return p;
+};
+const error = (message, retry) => h("div", "empty", h("p", "error", message),
+  retry && button("Retry", retry, "button spaced"));
+const heading = (title, description, eyebrow) => h("div", "title",
+  eyebrow && h("p", "eyebrow", eyebrow), h("h1", "", title), h("p", "", description));
+const panel = (title, description, body, action) => h("section", "panel",
+  h("header", "panel-header", h("div", "", h("h2", "", title), description && h("p", "", description)), action),
+  body && h("div", "panel-body", body));
+const display = value => Array.isArray(value) ? (
+  value.length ? h("div", "chiplist", value.map(item => tag(typeof item === "object" ? JSON.stringify(item) : words(item)))) : "—"
+) : typeof value === "object" && value !== null ? JSON.stringify(value) : fmt(value);
+const facts = pairs => h("dl", "facts", pairs.flatMap(([label, value]) =>
+  [h("dt", "", label), h("dd", "", value instanceof Node ? value : display(value))]));
+const raw = (label, value) => h("details", "", h("summary", "", label),
+  h("pre", "", typeof value === "string" ? value : JSON.stringify(value, null, 2)));
+const row = (label, hint, action, glyph = "file", end = "›") => button(
+  [h("span", "row-glyph", icon(glyph)), h("span", "row-main", h("span", "row-title", label),
+    hint && h("span", "row-sub", hint)), h("span", "row-tail", end)], action, "row");
+const rows = (items, render, fallback) => items.length ? h("ul", "row-list",
+  items.map(item => h("li", "", render(item)))) : empty(fallback);
+const metric = (label, value, description, glyph, view, tone = "") => {
+  const item = h(view ? "a" : "div", "metric", h("span", "metric-label", label, icon(glyph)),
+    h("strong", tone, value), h("small", "", description));
+  if (view) item.href = "#" + view;
+  return item;
+};
+function field(label, control, grow = false) {
+  return h("label", "field" + (grow ? " grow" : ""), label, control);
+}
+function input(placeholder, value = "") {
+  const node = h("input");
+  node.type = "search";
+  node.placeholder = placeholder;
+  node.maxLength = 250;
+  node.value = value;
+  return node;
+}
+function select(options, selected) {
+  const node = h("select");
+  options.forEach(([value, label]) => node.add(new Option(label, value)));
+  if (selected != null && options.some(([value]) => String(value) === String(selected))) node.value = selected;
+  return node;
+}
+function form(children, submitted, label = "Apply filters") {
+  const submit = h("button", "button primary", label);
+  submit.type = "submit";
+  const node = h("form", "toolbar", children, submit);
+  node.addEventListener("submit", event => { event.preventDefault(); submitted(); });
+  return node;
+}
+async function read(path, params) {
+  const response = await fetch(query(path, params), {headers: {Accept: "application/json"}});
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : "Request returned " + response.status);
+  }
+  return response.json();
+}
+function ready() {
+  shared ||= Promise.all([read("/graph/summary"), read("/context/overview")]).then(([summary, overview]) => {
+    const mode = summary.mode === "demo" ? [overview.stream_available ? "Git demonstration" : "Fixture demo", "warn"] :
+      overview.stream_available ? ["Recorded workspace", "good"] : ["Local graph", "info"];
+    $("workspace-mode").textContent = mode[0];
+    $("workspace-mode").className = "status-pill " + mode[1];
+    if (overview.stream_available && !stream && "EventSource" in window) {
+      stream = new EventSource("/context/stream?after=" + overview.latest_event_id);
+      stream.onopen = () => { $("workspace-mode").title = "Event feed connected"; };
+      stream.onerror = () => { $("workspace-mode").title = "Event feed reconnecting"; };
+      stream.onmessage = () => {
+        shared = null;
+        clearTimeout(streamTimer);
+        streamTimer = setTimeout(() => {
+          if (["overview", "events"].includes(activeRoute) && !$("inspector").open) render(false);
+        }, 600);
+      };
+    }
+    return {summary, overview};
+  }).catch(problem => {
+    shared = null;
+    $("workspace-mode").textContent = "Store unavailable";
+    $("workspace-mode").className = "status-pill critical";
+    throw problem;
+  });
+  return shared;
+}
+function graphOptions(summary, versions = []) {
+  const options = new Map([["", "Current context"]]);
+  for (const graph of summary.graphs) options.set(graph.id, graphName(graph.id));
+  for (const item of versions) options.set(item.graph, "Version " + tinyVersion(item.version));
+  return [...options];
+}
+const graphLabels = {
+  urn_ofbiz_structural: "OFBiz structure", urn_ofbiz_semantic: "OFBiz semantics",
+  urn_airflow: "Airflow workflows", urn_cicd: "CI/CD",
+  urn_document_semantic: "Enterprise documents", urn_cuad: "CUAD contracts",
+  urn_edgar: "SEC filings", urn_bridges: "Cross-source links", urn_ground_truth: "Current version"
+};
+function graphName(id) {
+  return graphLabels[id?.replace(":", "_")] || (id?.startsWith("urn:truth-version:") ?
+    "Version " + tinyVersion(id.slice("urn:truth-version:".length)) : titleCase(id));
+}
+const legend = () => h("div", "legend", [["code", "Code & data"], ["workflow", "Workflows"],
+  ["business", "Business & documents"], ["agent", "Agents"]].map(([kind, label]) =>
+  h("span", "", h("i", "dot " + kind), label)));
+const navTo = (view, params) => { window.location.hash = query(view, params); };
+function safeGraph(root, container, data, options) {
+  if (!root.isConnected) return null;
+  const instance = mountGraph(container, data, options);
+  if (instance) controllers.push(instance);
+  return instance;
+}
+
+function inspect(title, load) {
+  const selection = ++inspectorSelection;
+  const dialog = $("inspector");
+  $("inspector-name").textContent = title;
+  $("inspector-body").replaceChildren(busy("Loading recorded evidence…"));
+  if (!dialog.open) dialog.showModal();
+  Promise.resolve().then(load).then(content => {
+    if (selection === inspectorSelection && dialog.open) $("inspector-body").replaceChildren(content);
+  }).catch(problem => {
+    if (selection === inspectorSelection && dialog.open) {
+      $("inspector-body").replaceChildren(error(problem.message, () => inspect(title, load)));
+    }
+  });
+}
+function showNode(id, graph = "", label = "") {
+  inspect(label || words(id), async () => {
+    const [node, witnesses] = await Promise.all([
+      read("/node", {uri: id, graph}).catch(() => null),
+      read("/assertions", {subject: id, graph})
+    ]);
+    const actions = h("div", "actionline",
+      link("Find in graph", "graph", {focus: id, graph}),
+      node?.source && link("Open source", "sources", {source: node.source, graph}));
+    const witnessActions = rows(witnesses.assertions, w => row(
+      words(w.predicate), [w.source, w.location].filter(Boolean).join(" · "),
+      () => showWitness(w), "file"), "No statement-level witnesses are available in this graph.");
+    return h("div", "stack", h("p", "meta", id), node && facts([
+      ["Entity type", words(node.class)], ["Extraction method", node.ft],
+      ["Recorded confidence", node.confidence != null ? pct(node.confidence) : "Unrecorded"],
+      ["Source", node.source], ["Source location", node.location || node.line], ["Graph", graphName(node.graph)]
+    ]), actions, h("h3", "", "Statement witnesses"), witnessActions);
+  });
+}
+function showWitness(w) {
+  inspect(words(w.predicate), () => h("div", "stack",
+    h("p", "", "This record identifies the extractor, source and location that support a stored statement."),
+    facts([["Object", w.object], ["Support type", w.supportType], ["Bridge status", w.bridgeStatus],
+      ["Confidence", pct(w.confidence)], ["Original confidence", pct(w.originalConfidence)],
+      ["Extraction method", w.factType], ["Model", w.modelId], ["Source", w.source],
+      ["Location", w.location || w.xpath || w.section], ["Page", w.page], ["Line", w.line],
+      ["Timestamp", w.time], ["Source hash", w.sourceHash], ["Extractor", w.extractor], ["Partition", graphName(w.partition)]]),
+    w.source && link("Open source", "sources", {source: w.source, graph: w.partition})));
+}
+function showEdge(edge) {
+  inspect(words(edge.predicate || edge.label), async () => {
+    const result = edge.predicate ? await read("/assertions", {subject: edge.from, object: edge.to,
+      graph: edge.graph, predicate: edge.predicate}) : {assertions: []};
+    return h("div", "stack", facts([["From", edge.from], ["To", edge.to],
+      ["Relationship", edge.predicate], ["Graph", edge.graph && graphName(edge.graph)]]),
+    edge.note && h("p", "", edge.note),
+    h("div", "actionline", button("Inspect source entity", () => showNode(edge.from, edge.graph)),
+      button("Inspect target entity", () => showNode(edge.to, edge.graph))),
+    rows(result.assertions, item => row(words(item.predicate), item.location, () => showWitness(item)),
+      "There is no statement-level witness in this graph for this edge."));
+  });
+}
+const openNode = node => showNode(node.id, node.graph, node.label);
+const showEvent = id => inspect("Event #" + id, async () => {
+  const item = await read("/context/events/" + encodeURIComponent(id));
+  return h("div", "stack", h("h3", "", titleCase(item.event)),
+    facts([["Recorded at", showTime(item.timestamp)], ["Event ID", item.id],
+      ["Commit", item.detail?.commit_sha], ["Agent", item.detail?.agent]]),
+    item.event === "assessment" && link("Open assessment", "drift", {event: item.id}),
+    raw("Recorded event payload", item.detail));
+});
+const eventRow = item => row(titleCase(item.event), showTime(item.timestamp) + (item.agent ? " · " + item.agent : ""),
+  () => showEvent(item.id), "clock");
+
+async function overviewView(root) {
+  const [{summary, overview}, {versions}, {assessments}, {events}] = await Promise.all([
+    ready(), read("/context/versions", {limit: 6}), read("/context/drift", {limit: 4}),
+    read("/context/events", {limit: 4, details: false})]);
+  if (!root.isConnected) return;
+  const current = overview.version;
+  const versionTitle = current ? tinyVersion(current.version) : "Unversioned";
+  const currentAssessment = assessments.find(item => item.version === current?.version);
+  const latest = currentAssessment || assessments[0];
+  const visual = h("div", "graph compact", busy("Loading graph preview…"));
+  visual.setAttribute("aria-label", "Interactive preview of the knowledge graph");
+  const graphNote = h("p", "meta");
+  const graphPanel = panel("Connected context", "Explore what your code, workflows, and business rules depend on.", null,
+    link("Open graph", "graph"));
+  graphPanel.append(visual, h("div", "compact-foot", legend(), graphNote));
+  const affected = new Set(overview.active_agents);
+  const agents = rows(overview.agents.slice(0, 4), profile => row(profile.name,
+    [profile.role, affected.has(profile.agent_id) ? "Affected by latest assessment" : profile.checkpoint ?
+      "Checkpoint " + tinyVersion(profile.checkpoint.version) : "No checkpoint"].filter(Boolean).join(" · "),
+    () => navTo("agents", {id: profile.agent_id}), "users"),
+  "Connect a versioned store to see registered agents and checkpoints.");
+  const tracking = !summary.liveMonitoring;
+  const activityRows = events.slice().reverse();
+  const activity = activityRows.length ? rows(activityRows, eventRow, "") :
+    h("div", "stack", empty(summary.mode === "demo" ?
+      "This fixture workspace contains graph evidence. It has no recorded agent activity." :
+      "No activity has been recorded in this workspace yet."),
+      summary.graphs.length ? rows(summary.graphs.slice(0, 3), item => row(graphName(item.id),
+        number(item.triples) + " stored subject–relationship–value records", () => navTo("graph", {graph: item.id}),
+        "layers"), "") : null);
+  root.replaceChildren(
+    h("section", "hero", heading("Context Drift Command Center",
+      "AI agents can keep working from outdated code or requirements when a teammate makes a change. Trace what changed, who is affected, and how to recover."),
+    link("Inspect knowledge graph", "graph", {}, true)),
+    h("div", "metrics",
+      metric("Context version", versionTitle, current ? "The published context agents can work from." : "No published version linked to this graph.", "branch", "drift", "info"),
+      metric("Graph entities", number(overview.statistics.entities), "Identified code, workflow, and business objects.", "graph", "graph"),
+      metric("Registered agents", tracking ? "—" : number(overview.agent_count), "Profiles registered for context tracking.", "users", "agents"),
+      metric("Affected agents", tracking || !currentAssessment ? "—" : number(overview.active_drift),
+        "Agents flagged on their current checkpoint.", "pulse", "impact", overview.active_drift > 0 ? "warn" : "")),
+    h("div", "grid", h("div", "stack", graphPanel,
+      panel("Latest assessment", "Recorded recommended actions and the evidence behind them.",
+        latest ? rows(latest.agents, result => row(
+          result.agent + " · " + (result.assessment === "indeterminate" ? "Decision deferred" : fmt(result.remediation)),
+          result.categories?.join(", ") || titleCase(result.assessment),
+          () => navTo("remediation", {event: latest.id, agent: result.agent}), "shield"), "No agent verdicts.")
+          : empty("No drift assessment is available for this workspace."), link("Drift history", "drift"))),
+      h("div", "stack",
+      panel("Recent activity", "Events written to the local journal.", activity, link("Timeline", "events")),
+      panel("Agent status", "Registered profiles and current checkpoint state.", agents, link("View agents", "agents")),
+      panel("Context and extraction", "A context version records the graph available at a point in time.",
+        h("div", "stack", facts([["Relationships", number(overview.statistics.relationships)],
+          ["Named graphs", number(summary.graphs.length)],
+          ["Latest extraction", overview.latest_extraction && titleCase(overview.latest_extraction.event)]]),
+        overview.latest_extraction && button("Inspect latest extraction event", () => showEvent(overview.latest_extraction.id)),
+        rows(versions.slice(0, 3), version => row(tinyVersion(version.version), showTime(version.created_at),
+          () => navTo("graph", {graph: version.graph}), "branch"), "No version history recorded."))))));
+  read("/graph/nodes").then(graph => {
+    if (!visual.isConnected) return;
+    const subset = compactGraph(graph);
+    visual.replaceChildren();
+    safeGraph(root, visual, subset, {compact: true, onNode: openNode, onEdge: showEdge});
+    graphNote.textContent = subset.nodes.length ?
+      "Preview · " + subset.nodes.length + " entities and " + subset.edges.length + " relationships. Select either to inspect its evidence." : "";
+  }).catch(problem => { if (visual.isConnected) visual.replaceChildren(error(problem.message)); });
+}
+
+
+async function sourcesView(root, params) {
+  const [{summary}, {versions}] = await Promise.all([ready(), read("/context/versions")]);
+  const search = input("Path, file name, or source URL", params.get("search") || "");
+  const selectedGraph = select(graphOptions(summary, versions), params.get("graph"));
+  const list = h("div", "stack", busy("Indexing sources in the selected graph…"));
+  const detail = h("div", "stack", empty("Choose a source to see its linked entities and available content."));
+  let active = 0;
+  async function open(source) {
+    const selected = ++active;
+    detail.replaceChildren(busy("Reading source evidence…"));
+    try {
+      const item = await read("/workbench/source", {source, graph: selectedGraph.value});
+      if (!root.isConnected || selected !== active) return;
+      const contents = item.working_copy ? h("div", "",
+        h("h3", "", "Working-copy preview"),
+        h("p", "", item.working_copy.truncated ?
+          "First 48 KB of the configured local file. Check recorded hashes for historical evidence." :
+          "Current local file. A historical graph may refer to a different revision."),
+        h("pre", "", item.working_copy.text)) :
+        item.document_download ? h("p", "", "Open the registered PDF or DOCX using the local document download.") :
+          empty("Full source content is unavailable. Local previews require a configured source root and a matching file.");
+      const download = item.document_download ? h("a", "button", "Download local document") : null;
+      if (download) download.href = query("/workbench/document", {source, graph: selectedGraph.value});
+      detail.replaceChildren(h("h3", "", fileLabel(item.source)), h("p", "meta", item.source), contents,
+        ...(download ? [download] : []),
+        item.excerpt && h("div", "", h("h3", "", "Recorded excerpt"), h("pre", "", item.excerpt)),
+        h("h3", "", "Linked entities" + (item.truncated ? " · First 40 records" : "")),
+        rows(item.subjects, entity => row(entity.label || localName(entity.subject), graphName(entity.g),
+          () => showNode(entity.subject, entity.g, entity.label), "graph"), "No linked entities in scope."));
+    } catch (problem) {
+      if (root.isConnected && selected === active) detail.replaceChildren(error(problem.message, () => open(source)));
+    }
+  }
+  const offset = Number(params.get("offset") || 0);
+  const queryParams = {search: search.value, graph: selectedGraph.value};
+  root.replaceChildren(heading("Source Explorer", "Browse the files and documents cited by the selected graph. Inspect what each source contributes."),
+    form([field("Find a source", search, true), field("Context graph", selectedGraph)],
+      () => navTo("sources", {search: search.value, graph: selectedGraph.value}), "Find sources"),
+    h("div", "grid rail-grid", panel("Indexed artifacts", "Only paths and URLs recorded in this graph.", list),
+      panel("Source evidence", "Local previews and stored excerpts have separate labels.", detail)));
+  read("/workbench/sources", {...queryParams, offset}).then(result => {
+    if (!root.isConnected) return;
+    list.replaceChildren(rows(result.sources, item => row(fileLabel(item.source), sourceKind(item.source) + " · " + item.source,
+      () => navTo("sources", {...queryParams, offset, source: item.source}), "file"), "No sources match these filters."),
+      h("div", "actionline",
+        offset > 0 && link("Previous", "sources", {...queryParams, offset: Math.max(0, offset - 40)}),
+        result.next_offset !== null && link("Next", "sources", {...queryParams, offset: result.next_offset})));
+  }).catch(problem => { if (list.isConnected) list.replaceChildren(error(problem.message, () => render(false))); });
+  if (params.get("source")) open(params.get("source"));
+}
+function fileLabel(uri) {
+  const label = String(uri).split(/[/?#]/).filter(Boolean).pop() || String(uri);
+  try { return decodeURIComponent(label); } catch { return label; }
+}
+function sourceKind(uri) {
+  const lower = uri.toLowerCase();
+  if (/sec\.gov|edgar/.test(lower)) return "SEC filing";
+  if (lower.includes("cuad")) return "Contract corpus";
+  if (/\.(java|groovy)$/.test(lower)) return "Source code";
+  if (lower.endsWith(".xml")) return "XML definition";
+  if (/\.(yaml|yml)$/.test(lower)) return "Workflow configuration";
+  if (lower.endsWith(".py")) return lower.includes("dag") ? "Airflow workflow" : "Python source";
+  if (/\.(pdf|docx|md|txt)$/.test(lower)) return "Document";
+  return uri.startsWith("http") ? "External artifact" : "Indexed artifact";
+}
+const METHODS = [["both", "Both methods"], ["deterministic", "Structural · deterministic"],
+  ["probabilistic", "Semantic · model-assisted"]];
+const BANDS = [["all", "Any confidence"], ["medium", "60% or higher"], ["high", "85% or higher"]];
+
+async function extractionView(root, params) {
+  const [{summary}, {versions}] = await Promise.all([ready(), read("/context/versions")]);
+  const graph = select(graphOptions(summary, versions), params.get("graph"));
+  const method = select(METHODS, params.get("method"));
+  const term = input("Entity, service, clause, or concept", params.get("search") || "");
+  const band = select(BANDS, params.get("confidence"));
+  const data = await read("/graph/nodes", {graph: graph.value, factType: method.value,
+    search: term.value, confidence: band.value});
+  if (!root.isConnected) return;
+  const partitions = summary.graphs.map(item => row(graphName(item.id), number(item.triples) + " RDF statements",
+    () => navTo("extraction", {graph: item.id, method: method.value}), "layers"));
+  root.replaceChildren(heading("Extraction Studio", "See how the system converts sources into structured facts and business meaning."),
+    h("div", "grid equal",
+      panel("Structural extraction", "Parsers read explicit definitions in code, XML and workflow files.",
+        link("Browse structural entities", "extraction", {method: "deterministic"})),
+      panel("Model-assisted extraction", "Models suggest semantic claims. Inspect source support and distinguish a score from validation.",
+        link("Browse semantic entities", "extraction", {method: "probabilistic"}))),
+    form([field("Search", term, true), field("Method", method), field("Minimum confidence", band), field("Context graph", graph)],
+      () => navTo("extraction", {method: method.value, search: term.value, graph: graph.value, confidence: band.value})),
+    h("div", "grid", h("div", "stack", panel("Extracted entities", data.truncated ?
+      "This is a bounded result. Apply more specific filters to see additional entities." :
+      "Select an entity to inspect its confidence and source witnesses.",
+      entityTable(data.nodes)),
+      panel("Visible relationships", data.edges.length > 25 ?
+        "First 25 relationships in this result. Narrow the filters to inspect a smaller set." :
+        "Connections between entities included in this result. Select a relationship for source evidence.",
+        rows(data.edges.slice(0, 25), edge => row(words(edge.label),
+          words(edge.from) + " → " + words(edge.to), () => showEdge(edge), "route"),
+        "No relationships connect the visible entities."))),
+      panel("Named graph partitions", "Each partition groups records by source or version. Triple counts include stored evidence.", h("div",
+        "row-list", partitions.length ? partitions : empty("No named partitions loaded.")))));
+}
+function entityTable(nodes) {
+  if (!nodes.length) return empty("No entities matched these filters.");
+  const table = h("table", "", h("thead", "", h("tr", "", ["Entity", "Type", "Method", "Confidence"].map(k => h("th", "", k)))),
+    h("tbody", "", nodes.map(node => h("tr", "", h("td", "", button(node.label, () => openNode(node))),
+      h("td", "", words(node.class)), h("td", "", titleCase(node.factType)),
+      h("td", "", pct(node.confidence))))));
+  return h("div", "table-wrap", table);
+}
+
+async function graphView(root, params) {
+  const [{summary}, {versions}] = await Promise.all([ready(), read("/context/versions")]);
+  const scopes = graphOptions(summary, versions);
+  const initialScope = params.get("graph");
+  if (initialScope && !scopes.some(([value]) => value === initialScope)) scopes.push([initialScope, graphName(initialScope)]);
+  const graph = select(scopes, initialScope);
+  const method = select(METHODS, params.get("method"));
+  const band = select(BANDS, params.get("confidence"));
+  const term = input("Search entity names", params.get("search") || "");
+  const sourceFilter = input("Filter by source path", params.get("source") || "");
+  const payload = await read("/graph/nodes", {graph: graph.value, factType: method.value,
+    confidence: band.value, search: term.value, source: sourceFilter.value});
+  if (!root.isConnected) return;
+  const viewport = h("div", "graph");
+  viewport.setAttribute("role", "region");
+  viewport.setAttribute("aria-label", "Interactive knowledge graph");
+  const shown = h("p", "meta");
+  const directory = h("div", "stack");
+  let current = payload;
+  let network;
+  let labels = payload.edges.length <= 150;
+  const renderGraph = data => {
+    network?.destroy();
+    controllers = controllers.filter(item => item !== network);
+    viewport.replaceChildren();
+    current = data;
+    shown.textContent = number(data.nodes.length) + " entities · " + number(data.edges.length) + " relationships" +
+      (data.truncated ? " · Bounded view" : "");
+    network = safeGraph(root, viewport, data, {onNode: openNode, onEdge: showEdge, labels});
+    directory.replaceChildren(entityTable(data.nodes));
+  };
+  let focusSequence = 0;
+  const labelButton = button("Relationship labels", () => {
+    labels = !labels;
+    labelButton.setAttribute("aria-pressed", String(labels));
+    renderGraph(current);
+  });
+  labelButton.setAttribute("aria-pressed", String(labels));
+  const camera = h("div", "graph-tools",
+    button("Zoom in", () => network?.zoom(1.25)), button("Zoom out", () => network?.zoom(.8)),
+    button("Fit graph", () => network?.fit()), labelButton,
+    button("Reset focus", () => { focusSequence++; renderGraph(payload); }));
+  const nodes = select([["", "Choose an entity"], ...payload.nodes.map(node => [node.id, node.label])], params.get("focus"));
+  const searchScoped = Boolean(term.value || sourceFilter.value || method.value !== "both" || band.value !== "all");
+  async function focusGraph(id) {
+    if (!id) return;
+    const sequence = ++focusSequence;
+    if (searchScoped) { renderGraph(neighborhood(payload, id)); return; }
+    shown.textContent = "Finding directly connected neighbors…";
+    try {
+      const result = await read("/workbench/neighborhood", {uri: id, graph: graph.value});
+      if (!root.isConnected || sequence !== focusSequence) return;
+      renderGraph(result);
+      if (result.nodes.some(node => node.id === id)) network?.focus(id);
+    } catch (problem) {
+      if (root.isConnected && sequence === focusSequence) shown.textContent = problem.message;
+    }
+  }
+  camera.append(field("Focus on related neighbors", nodes),
+    button("Focus neighborhood", () => focusGraph(nodes.value)));
+  const content = h("div", "stack", viewport, shown, camera, legend(),
+    rawDirectory("Entity directory", directory));
+  root.replaceChildren(heading("Knowledge Graph", "Entities are things the system knows about. Arrows show recorded relationships. Drag to explore or use the entity directory."),
+    panel("Graph workspace", "Historical versions and checkpoints can be opened from their records.",
+      h("div", "", form([field("Search", term, true), field("Graph", graph), field("Method", method),
+        field("Confidence", band), field("Source", sourceFilter)],
+        () => navTo("graph", {graph: graph.value, method: method.value, confidence: band.value,
+          search: term.value, source: sourceFilter.value})), content)));
+  renderGraph(current);
+  const focus = params.get("focus");
+  if (focus) focusGraph(focus);
+}
+function rawDirectory(label, body, open = false) {
+  const details = h("details", "", h("summary", "", label), body);
+  details.open = open;
+  return details;
+}
+
+
+function refs(values, graph) {
+  if (!values?.length) return "—";
+  return h("div", "chiplist", values.map(value => {
+    if (typeof value === "string" && /^https?:|^urn:/.test(value)) {
+      return button(words(value), () => showNode(value, graph));
+    }
+    return tag(fmt(value));
+  }));
+}
+async function agentsView(root, params) {
+  const {overview} = await ready();
+  if (!root.isConnected) return;
+  const id = params.get("id") || overview.agents[0]?.agent_id;
+  const detail = h("div", "stack", id ? busy("Loading agent profile…") :
+    empty("No registered agents. Open a versioned context store to track agent tasks and checkpoints."));
+  root.replaceChildren(heading("Agent Monitoring", "See what each agent was working on and which version of the context it was using."),
+    h("div", "grid rail-grid", panel("Registered agents", "Select an agent to inspect its context.",
+      rows(overview.agents, item => row(item.name, item.role, () => navTo("agents", {id: item.agent_id}), "users"),
+        "No agents are registered.")),
+    panel("Agent context", "A checkpoint records the context available to the agent at a point in time.", detail)));
+  if (!id) return;
+  try {
+    const [response, history] = await Promise.all([read("/context/agents/" + encodeURIComponent(id)),
+      read("/context/agents/" + encodeURIComponent(id) + "/snapshots")]);
+    if (!detail.isConnected) return;
+    const item = response.agent;
+    const cp = item.checkpoint;
+    const scope = cp?.graph || "";
+    detail.replaceChildren(h("h3", "", item.name),
+      facts([["Agent ID", item.agent_id], ["Role", item.role], ["Project", words(item.project)],
+        ["Assigned task", refs([item.task].filter(Boolean), scope)], ["Pinned version", cp?.version],
+        ["Checkpoint coverage", cp ? (cp.complete ? "Marked complete" : "Partial") : "No checkpoint"],
+        ["Dependencies", refs(item.dependencies, scope)], ["Assumptions", refs(item.assumptions, scope)],
+        ["Constraints", refs(item.constraints, scope)], ["Referenced entities", refs(item.entities, scope)],
+        ["Services", refs(item.services, scope)], ["Documents", refs(item.documents, scope)],
+        ["Specifications", refs(item.specifications, scope)]]), h("h3", "", "Checkpoints"),
+      rows(history.snapshots, snapshot => row(tinyVersion(snapshot.version), showTime(snapshot.created_at),
+        () => showSnapshot(id, snapshot), "branch"), "No checkpoints recorded."),
+      h("h3", "", "Assessment history"),
+      rows(response.history, event => row(titleCase(event.agents[0]?.assessment), showTime(event.timestamp),
+        () => navTo("drift", {event: event.id, agent: id}), "pulse"), "No assessments recorded."));
+  } catch (problem) { if (detail.isConnected) detail.replaceChildren(error(problem.message, () => render(false))); }
+}
+function showSnapshot(agent, item) {
+  inspect("Agent checkpoint", async () => {
+    const sequence = item.graph.split("_").pop();
+    const snapshot = await read("/context/agents/" + encodeURIComponent(agent) + "/snapshots/" + sequence, {limit: 25});
+    return h("div", "stack", facts([["Agent", agent], ["Version", snapshot.metadata.version],
+      ["Stored graph statements", number(snapshot.total_triples)], ["Captured", showTime(snapshot.metadata.created_at)],
+      ["Covered resources", number(snapshot.metadata.coverage?.length)], ["Missing resources", number(snapshot.metadata.missing?.length)]]),
+    link("Browse checkpoint graph", "graph", {graph: item.graph}),
+    raw("First 25 stored facts", snapshot.facts.map(fact => fact.n3).join("\n")));
+  });
+}
+const CATEGORY_GUIDE = [["Code drift", "Code or service contracts changed."],
+  ["Specification drift", "Requirements or policies changed."],
+  ["Environment drift", "A dependency or runtime environment changed."],
+  ["Coordination drift", "Parallel work may conflict."],
+  ["Intent drift", "A proposed change may violate a constraint."]];
+function severityTone(value) {
+  return /critical|high/i.test(value || "") ? "critical" : /affected|medium|defer/i.test(value || "") ? "warn" :
+    /unaffected|low|succeeded|continue/i.test(value || "") ? "good" : "";
+}
+function factRow(result) {
+  const subject = result.subject?.value;
+  return row(words(result.predicate?.value), result.n3, () => inspect("Recorded fact", () => h("div", "stack",
+    h("pre", "", result.n3), subject && button("Inspect entity", () => showNode(subject)))), "file");
+}
+function changesView(changes, limit = 12) {
+  const sections = [];
+  if (changes.modifications?.length) sections.push(h("section", "",
+    h("h3", "", "Changed values"), ...changes.modifications.slice(0, limit).map(item =>
+      h("div", "spaced", h("div", "split-diff",
+        h("div", "", tag("Before", "critical"), h("pre", "", item.old.n3)),
+        h("div", "", tag("After", "good"), h("pre", "", item.new.n3))),
+      item.new.subject?.value && button("Inspect changed entity", () => showNode(item.new.subject.value))))));
+  for (const [key, title] of [["additions", "Added facts"], ["removals", "Removed facts"]]) {
+    const list = changes[key] || [];
+    if (list.length) sections.push(h("section", "", h("h3", "", title),
+      rows(list.slice(0, limit), factRow, "")));
+  }
+  return sections.length ? h("div", "stack", sections) : empty("No changed facts were recorded for this comparison.");
+}
+async function versionCompare(root, params) {
+  const {versions} = await read("/context/versions");
+  const body = h("div", "stack");
+  if (versions.length < 2) {
+    body.append(empty("At least two immutable versions are required for a before-and-after comparison."));
+    return body;
+  }
+  const options = versions.map(item => [item.version, tinyVersion(item.version)]);
+  const old = select(options, params.get("previous") || versions[1].version);
+  const latest = select(options, params.get("latest") || versions[0].version);
+  const result = h("div", "stack");
+  let sequence = 0;
+  async function compare() {
+    const active = ++sequence;
+    if (old.value === latest.value) {
+      result.replaceChildren(empty("Choose two different context versions."));
+      return;
+    }
+    result.replaceChildren(busy("Comparing stored facts…"));
+    try {
+      const changes = await read("/context/compare", {previous: old.value, latest: latest.value, limit: 12});
+      if (!root.isConnected || active !== sequence) return;
+      result.replaceChildren(facts([["Added facts", number(changes.counts.additions)],
+        ["Removed facts", number(changes.counts.removals)], ["Changed values", number(changes.counts.modifications)]]),
+      changesView(changes));
+    } catch (problem) { if (root.isConnected && active === sequence) result.replaceChildren(error(problem.message, compare)); }
+  }
+  body.append(form([field("Before version", old), field("After version", latest)], compare, "Compare versions"), result);
+  if (params.get("previous") && params.get("latest")) compare();
+  return body;
+}
+async function assessmentPage(root, params, mode) {
+  const data = await read("/context/drift", {limit: 30, before: params.get("before")});
+  if (!root.isConnected) return;
+  const selection = params.get("event") || data.assessments[0]?.id;
+  const headingConfig = {
+    drift: ["Drift Detection", "Compare stored context to see which facts changed and whether an agent’s assumptions still hold."],
+    impact: ["Impact Analysis", "Follow recorded dependency paths from agents to changed knowledge. A path explains why an agent may be affected."],
+    remediation: ["Remediation Center", "Review what the system recommends, why it recommends it, and whether the agent received or applied the patch."]
+  };
+  const detail = h("div", "stack", selection ? busy("Loading recorded assessment…") :
+    empty("No assessments are recorded. Connect a versioned workspace and run an assessment to populate this view."));
+  const assessList = rows(data.assessments, item => {
+    const affected = item.agents.filter(agent => agent.assessment === "affected").length;
+    return row("Assessment #" + item.id, showTime(item.timestamp) + " · " + affected + " affected",
+      () => navTo(mode, {event: item.id, before: params.get("before")}), "pulse");
+  }, "No recorded assessments.");
+  const left = panel("Assessments", "Each entry compares one published context with saved agent checkpoints.",
+    h("div", "", assessList, h("div", "actionline",
+      params.get("before") && link("Latest", mode),
+      data.assessments.length === 30 && link("Older", mode, {before: data.assessments.at(-1).id}))));
+  root.replaceChildren(heading(...headingConfig[mode]),
+    h("div", "grid rail-grid", left, panel(mode === "impact" ? "Dependency paths" :
+      mode === "remediation" ? "Recorded action" : "Assessment evidence",
+    "Select an agent to inspect their individual outcome.", detail)));
+  if (mode === "drift") {
+    const comparison = h("div", "stack", busy("Loading published versions…"));
+    root.append(h("div", "grid equal",
+      panel("Compare context versions", "Browse added, removed, and modified RDF facts between published versions.", comparison),
+      panel("What can drift?", "The assessment can report these categories when supported by evidence.", facts(CATEGORY_GUIDE))));
+    versionCompare(root, params).then(view => { if (comparison.isConnected) comparison.replaceChildren(view); })
+      .catch(problem => { if (comparison.isConnected) comparison.replaceChildren(error(problem.message)); });
+  }
+  if (!selection) return;
+  try {
+    const event = await read("/context/drift/" + encodeURIComponent(selection));
+    if (!root.isConnected) return;
+    const entries = Object.entries(event.detail.agents);
+    const preferred = entries.find(([, item]) => item.assessment === "affected") || entries[0];
+    const chosen = entries.some(([id]) => id === params.get("agent")) ? params.get("agent") : preferred?.[0];
+    const result = event.detail.agents[chosen];
+    const header = h("div", "stack", h("h3", "", "Assessment #" + event.id),
+      h("p", "meta", showTime(event.timestamp) + " · Version " + tinyVersion(event.detail.ground_truth?.version)),
+      h("div", "actionline", entries.map(([id, item]) => {
+        const choice = button(id + " · " + titleCase(item.assessment),
+          () => navTo(mode, {event: event.id, agent: id, before: params.get("before")}));
+        choice.setAttribute("aria-pressed", String(id === chosen));
+        return choice;
+      })));
+    detail.replaceChildren(header);
+    if (!result) { detail.append(empty("No agents were evaluated in this assessment.")); return; }
+    if (mode === "impact") detail.append(impactView(root, event, chosen, result));
+    if (mode === "drift") detail.append(
+      h("div", "chiplist", tag(titleCase(result.assessment), severityTone(result.assessment)),
+        result.categories.map(category => tag(category, "info"))),
+      facts([["Severity", tag(fmt(result.path_severity), severityTone(result.path_severity))],
+        ["Checkpoint version", result.checkpoint?.version], ["Recommendation", result.remediation]]),
+      h("div", "actionline", link("Follow dependencies", "impact", {event: event.id, agent: chosen}),
+        link("Review remediation", "remediation", {event: event.id, agent: chosen})),
+      h("h3", "", "Before and after"), changesView(result.changes || {}),
+      h("h3", "", "Recorded findings"), rows(result.findings || [], item => row(item.message || item.category,
+        item.category, () => showFinding(item), "pulse"), "No findings were recorded."));
+    if (mode === "remediation") {
+      const remediation = await read("/context/drift/" + event.id + "/agents/" + encodeURIComponent(chosen) + "/remediation");
+      if (detail.isConnected) detail.append(remediationView(event, chosen, result, remediation));
+    }
+  } catch (problem) { if (detail.isConnected) detail.replaceChildren(error(problem.message, () => render(false))); }
+}
+function showFinding(item, graph) {
+  inspect(item.category || "Impact evidence", () => h("div", "stack",
+    h("p", "", item.message || "Recorded change evidence."),
+    facts([["Dependency steps", item.impact?.dependency_hops], ["Severity", item.impact?.severity],
+      ["Change", item.change], ["Traversal evidence", item.impact?.weak ? "Weak link" : item.impact ? "Typed path" : "Unavailable"]]),
+    item.statement?.subject?.value && button("Inspect changed entity", () => showNode(item.statement.subject.value,
+      graph || item.source_graphs?.[0])),
+    raw("Source witnesses and recorded path", item)));
+}
+function impactView(root, event, chosen, verdict) {
+  const graph = event.detail.ground_truth?.version_graph;
+  const findings = (verdict.findings || []).filter(item => item.impact?.path?.length);
+  const container = h("div", "graph");
+  const pathList = h("div", "stack");
+  const selectPath = select([["all", "All recorded paths"], ...findings.map((item, i) =>
+    [String(i), item.category + " · " + (i + 1)])], "all");
+  const view = h("div", "stack",
+    h("p", "", "Arrows follow the direction of the recorded relationship. A path can traverse an incoming link when the assessment records that direction."),
+    link("Review remediation", "remediation", {event: event.id, agent: chosen}));
+  if (!findings.length) {
+    view.append(empty("No traversable impact path is recorded for this agent. Review the assessment for direct changes or uncertainty."),
+      link("Read assessment", "drift", {event: event.id, agent: chosen}));
+    return view;
+  }
+  view.append(field("Dependency path", selectPath), container, legend(), pathList);
+  container.setAttribute("aria-label", "Recorded interactive dependency paths");
+  let camera;
+  function draw() {
+    if (!container.isConnected) return;
+    const selected = selectPath.value === "all" ? findings : [findings[Number(selectPath.value)]];
+    const nodes = new Map();
+    const edges = new Map();
+    for (const finding of selected) {
+      for (const step of finding.impact.path) {
+        const from = step.subject?.value, to = step.object?.value, predicate = step.predicate?.value;
+        if (!from || !to || step.object?.kind !== "iri") continue;
+        for (const id of [from, to]) {
+          if (!nodes.has(id)) nodes.set(id, {id, label: words(id), class: id.includes("/Agent/") ? "Agent" : "",
+            graph: graph || ""});
+        }
+        edges.set(JSON.stringify([from, predicate, to]), {from, to, predicate, graph,
+          note: "Traversal direction in this finding: " + fmt(step.direction)});
+      }
+    }
+    camera?.destroy();
+    controllers = controllers.filter(item => item !== camera);
+    container.replaceChildren();
+    camera = safeGraph(root, container, {nodes: [...nodes.values()], edges: [...edges.values()]},
+      {compact: nodes.size < 18, onNode: openNode, onEdge: showEdge});
+    pathList.replaceChildren(rows(selected, item => row(item.message || item.category,
+      number(item.impact.dependency_hops) + " dependency steps recorded", () => showFinding(item, graph), "route"),
+      "No path in this selection."));
+  }
+  selectPath.addEventListener("change", draw);
+  requestAnimationFrame(draw);
+  return view;
+}
+const ACTION_HELP = {
+  "CONTINUE": "The recorded change does not require this agent to stop or discard its plan.",
+  "REFRESH": "Update the relevant context while keeping the current plan.",
+  "RE-BRIEF": "Review changed assumptions or constraints before continuing.",
+  "RE-PLAN": "Revise the affected plan using the new context and keep reusable work.",
+  "ROLLBACK": "Restore the agent’s verified checkpoint and validate against the current context.",
+  "RESTART": "Start the affected agent again if targeted recovery is unavailable."
+};
+function remediationView(event, agent, verdict, result) {
+  const patch = result.patch;
+  const status = result.status || {};
+  const action = result.decision_status === "deferred" ? "Decision deferred" : fmt(result.action);
+  return h("div", "stack", h("div", "chiplist", tag(action, severityTone(action)),
+    verdict.path_severity && tag(verdict.path_severity, severityTone(verdict.path_severity))),
+    h("p", "", ACTION_HELP[action] || result.decision?.reason || "Inspect the recorded evidence and decision details."),
+    facts([["Severity score", verdict.severity?.score == null ? "Unavailable" : pct(verdict.severity.score)],
+      ["Score meaning", "A weighted estimate of how disruptive this change could be."],
+      ["Previous version", patch?.previous_context_version], ["New version", patch?.new_context_version],
+      ["Delivery", status.patch_delivery?.status || (patch ? "No receipt recorded" : "No patch")],
+      ["Acknowledgment", status.agent_acknowledgement ? "Acknowledged" : (patch ? "No acknowledgment recorded" : "No patch")],
+      ["Execution", result.execution?.state || "No execution recorded"],
+      ["Execution error", result.execution?.error], ["Patch ID", patch?.patch_id]]),
+    patch?.required_next_step && h("p", "", patch.required_next_step),
+    h("div", "actionline", link("See dependency paths", "impact", {event: event.id, agent})),
+    verdict.severity?.contributions && raw("Weighted severity factors", verdict.severity.contributions),
+    verdict.severity_bounds && raw("Severity bounds from uncertain facts", verdict.severity_bounds),
+    patch && raw("Version-linked context patch", patch), result.decision && raw("Decision evidence", result.decision));
+}
+
+async function eventView(root, params) {
+  const result = await read("/context/events", {limit: 30, before: params.get("before"), details: false});
+  if (!root.isConnected) return;
+  const filter = select([["", "All event types"], ...[...new Set(result.events.map(item => item.event))].map(key => [key, titleCase(key)])]);
+  const log = h("div", "stack");
+  function displayLog() {
+    log.replaceChildren(rows(result.events.slice().reverse().filter(item => !filter.value || item.event === filter.value),
+      eventRow, "No events in this page. A connected workspace records version, assessment, and remediation activity."));
+  }
+  filter.addEventListener("change", displayLog);
+  root.replaceChildren(heading("Event Timeline", "The audit journal records what happened and when. Select an entry to inspect its original details."),
+    panel("Recorded events", "Newest events first. Filters apply to the current page.", h("div", "stack",
+      field("Event type", filter), log, h("div", "actionline",
+        params.get("before") && link("Latest events", "events"),
+        result.next_before && link("Older events", "events", {before: result.next_before})))));
+  displayLog();
+}
+
+
+async function evaluationView(root) {
+  const evidence = await read("/workbench/evaluation");
+  if (!root.isConnected) return;
+  const tests = evidence.test_runs.clean_final;
+  const ofbiz = evidence.ofbiz;
+  const hybrid = evidence.cuad.methods?.hybrid;
+  const strict = evidence.bridges.strict_verified;
+  const local = evidence.timing.filter(item => item.stage === "local_drift").sort((a, b) => Number(a.workload) - Number(b.workload));
+  const maxTime = Math.max(1, ...local.map(item => item.median_ms));
+  const chart = h("div", "stack", local.map(item => {
+    const bar = h("progress", "latency");
+    bar.max = maxTime;
+    bar.value = item.median_ms;
+    bar.setAttribute("aria-label", item.workload + " stored facts, median runtime");
+    return h("div", "latency-row", h("span", "", number(item.workload) + " facts"),
+      bar, h("strong", "", number(Math.round(item.median_ms)) + " ms"),
+      h("small", "", "95th percentile " + number(Math.round(item.p95_ms)) + " ms · " + item.n + " runs"));
+  }));
+  const reviewRow = (title, reason) => h("div", "", h("h3", "", title), h("p", "", reason));
+  root.replaceChildren(heading("Evaluation", "Read published checks and benchmarks for this research prototype. These results describe the recorded experiments.", "Offline evidence"),
+    h("div", "metrics",
+      metric("Clean-suite passes", number(tests?.passed), "Tests that passed in the recorded Windows run.", "shield"),
+      metric("OFBiz inventory coverage", pct(ofbiz.inventory.coverage.value), "Reference declarations found in the scored XML and Java scope.", "layers"),
+      metric("CUAD excerpt accuracy", pct(hybrid?.semantic_accuracy), "Correct governing-law excerpt selections on the sampled task.", "file"),
+      metric("Verified query answers", number(strict.query_accuracy.hits) + " / " + number(strict.query_accuracy.n),
+        "Predefined questions answered under strict evidence rules.", "graph", "", "warn")),
+    h("div", "grid",
+      panel("Drift detection latency", "Median is the typical middle time. The 95th percentile shows how long slower runs took.", chart),
+      panel("Acceptance test record", "Recorded test run tied to commit " + evidence.acceptance_commit.slice(0, 8) + ".", tests ?
+        h("div", "stack", facts([["Passed", number(tests.passed)], ["Skipped", number(tests.skipped)],
+          ["Failures", number(tests.failed)], ["Errors", number(tests.errors)],
+          ["Wall time", number(Math.round(tests.duration_seconds)) + " s"]]),
+        raw("Skipped and failing test details", tests.issues)) : empty("No clean-suite run was included."))),
+    h("div", "grid equal",
+      panel("Benchmarked extraction", "Cold run on Order, Accounting, and Party modules using real OFBiz source.",
+        h("div", "stack", facts([["Graph statements", number(ofbiz.triples)], ["Elapsed time", number(Math.round(ofbiz.wall_seconds)) + " s"],
+          ["Peak process memory", number(Math.round(ofbiz.peak_bytes / 1048576)) + " MiB"],
+          ["Reference declarations", number(ofbiz.inventory.coverage.n)],
+          ["Repeatable verdicts", evidence.determinism.verdicts.identical ?
+            evidence.determinism.verdicts.runs + " identical runs" : "Hashes differ"]]),
+        raw("Inventory limitations", ofbiz.limitations))),
+      panel("Research limitations", "Use the measured scope when interpreting results.", h("div", "stack",
+        reviewRow("Open-ended business claims", evidence.semantic_review.reason),
+        reviewRow("Real cross-source bridges", evidence.bridge_review.reason),
+        reviewRow("SEC filings", evidence.edgar.reason),
+        reviewRow("Three-agent live run", "The published live demonstration uses one model-driven agent and two observer profiles."),
+        reviewRow("Strict graph validation", strict.validation.shacl_conforms ? "The strict reference fixture passed SHACL." :
+          "The strict reference fixture failed SHACL graph constraints.")))));
+}
+const VIEWS = {overview: overviewView, sources: sourcesView, extraction: extractionView, graph: graphView,
+  agents: agentsView, drift: (root, params) => assessmentPage(root, params, "drift"),
+  impact: (root, params) => assessmentPage(root, params, "impact"),
+  remediation: (root, params) => assessmentPage(root, params, "remediation"), events: eventView,
+  evaluation: evaluationView};
+function navigation() {
+  const nav = $("navigation");
+  for (const [group, sections] of NAV) {
+    nav.append(h("p", "nav-group", group));
+    for (const [id, label, glyph] of sections) {
+      const a = h("a", "nav-link", icon(glyph), h("span", "nav-text", label));
+      a.href = "#" + id;
+      a.dataset.view = id;
+      a.setAttribute("aria-label", label);
+      a.title = label;
+      nav.append(a);
+    }
+  }
+}
+function render(moveFocus) {
+  const [requested, rawParams = ""] = window.location.hash.slice(1).split("?");
+  if (requested === "workspace") { ws.focus(); return; }
+  const name = Object.hasOwn(VIEWS, requested) ? requested : "overview";
+  const params = new URLSearchParams(rawParams);
+  const navigationChanged = name !== activeRoute;
+  activeRoute = name;
+  if (moveFocus && $("inspector").open) $("inspector").close();
+  for (const controller of controllers) controller.destroy();
+  controllers = [];
+  const root = h("div", "page", busy("Loading workspace…"));
+  ws.replaceChildren(root);
+  for (const link of $("navigation").querySelectorAll("a")) {
+    if (link.dataset.view === name) {
+      link.setAttribute("aria-current", "page");
+      $("location").textContent = link.title;
+    } else link.removeAttribute("aria-current");
+  }
+  if (moveFocus && navigationChanged) ws.focus();
+  Promise.resolve(VIEWS[name](root, params)).catch(problem => {
+    if (root.isConnected) root.replaceChildren(error(problem.message, () => render(false)));
+  });
+}
+const small = matchMedia("(max-width: 720px)");
+const shell = document.querySelector(".shell");
+function updateNavigation() {
+  $("sidebar").inert = small.matches && !shell.classList.contains("mobile-open");
+  $("nav-toggle").setAttribute("aria-expanded", String(small.matches ?
+    shell.classList.contains("mobile-open") : !shell.classList.contains("collapsed")));
+}
+$("nav-toggle").addEventListener("click", () => {
+  shell.classList.toggle(small.matches ? "mobile-open" : "collapsed");
+  updateNavigation();
+});
+$("navigation").addEventListener("click", () => {
+  shell.classList.remove("mobile-open");
+  updateNavigation();
+});
+$("refresh").addEventListener("click", () => { shared = null; render(false); });
+small.addEventListener("change", updateNavigation);
+$("inspector").addEventListener("click", event => {
+  if (event.target === $("inspector")) $("inspector").close();
+});
+window.addEventListener("hashchange", () => render(true));
+window.addEventListener("pagehide", () => stream?.close());
+navigation();
+updateNavigation();
+ready().catch(() => {});
+render(false);

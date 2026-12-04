@@ -62,7 +62,7 @@ def test_renderer_has_a_unique_non_form_container(client):
 
 
 def test_dashboard_assets_and_root_entrypoint(client):
-    assert client.get("/").url.path == "/dashboard"
+    assert client.get("/").url.path == "/command-center"
     for asset, mime in (("dashboard.css", "text/css"), ("dashboard.js", "javascript")):
         response = client.get("/assets/" + asset)
         assert response.status_code == 200

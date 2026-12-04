@@ -204,6 +204,9 @@ def test_public_router_surface_against_disposable_run(tmp_path):
             "/context/compare": f"/context/compare?previous={report['baseline']}&latest={report['manifest']}",
             "/node": "/node?uri=" + str(CTX["Service/processPayment"]),
             "/assertions": "/assertions?subject=" + str(CTX["Service/processPayment"]),
+            "/workbench/source": "/workbench/source?source=file:///Payment.java",
+            "/workbench/neighborhood": "/workbench/neighborhood?uri=" + str(CTX["Service/processPayment"]),
+            "/workbench/document": "/workbench/document?source=file:///Payment.java",
             "/services/dependencies": "/services/dependencies?service=processPayment",
             "/documents/for-service": "/documents/for-service?service=processPayment",
             "/contracts/for-entity": "/contracts/for-entity?entity=Ledger",
@@ -221,6 +224,7 @@ def test_public_router_surface_against_disposable_run(tmp_path):
                     continue
                 else:
                     response = api.get(url, follow_redirects=False)
-                assert response.status_code == (307 if route.path == "/" else 200), (url, response.text)
+                expected = {"/": 307, "/workbench/document": 404}.get(route.path, 200)
+                assert response.status_code == expected, (url, response.text)
     finally:
         store.close()

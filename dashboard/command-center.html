@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0f1d">
+  <meta name="description" content="Trace context changes through source evidence, AI agent dependencies, and remediation.">
+  <title>Context Atlas · Command Center</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/command-center.css">
+  <script defer src="/vendor/vis-network.min.js"></script>
+  <script type="module" src="/assets/command-center.js"></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">Skip to workspace</a>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
+      <a class="brand" href="#overview" aria-label="Context Atlas overview">
+        <span class="brand-glyph" aria-hidden="true"><svg viewBox="0 0 36 36"><path d="M7 23 17 9l12 14-12 5Z M17 9v19"/><circle cx="7" cy="23" r="2"/><circle cx="17" cy="9" r="2"/><circle cx="29" cy="23" r="2"/><circle cx="17" cy="28" r="2"/></svg></span>
+        <span class="brand-type">Context<span>Atlas</span><small>Command Center</small></span>
+      </a>
+      <nav id="navigation" aria-label="Command Center sections"></nav>
+      <div class="sidebar-foot"><a class="nav-link" href="/dashboard" title="Classic explorer"><span class="legacy-mark" aria-hidden="true">↗</span><span class="nav-text">Classic explorer</span></a></div>
+    </aside>
+    <div class="body">
+      <header class="topbar">
+        <div class="top-start"><button type="button" class="icon-btn" id="nav-toggle" aria-label="Toggle navigation" aria-expanded="true" aria-controls="sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+          <div class="crumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="location">Overview</strong></div>
+        </div>
+        <div class="top-end"><span class="status-pill" id="workspace-mode" role="status">Connecting</span><button type="button" class="icon-btn" id="refresh" aria-label="Refresh workspace" title="Refresh workspace"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8a8 8 0 1 0 0 8M20 4v4h-4"/></svg></button></div>
+      </header>
+      <main class="workspace" id="workspace" tabindex="-1"><p role="status" class="loading">Reading the local context store…</p></main>
+    </div>
+  </div>
+  <dialog id="inspector" aria-labelledby="inspector-name"><header><div><p class="eyebrow">Recorded evidence</p><h2 id="inspector-name">Inspector</h2></div><form method="dialog"><button class="icon-btn" aria-label="Close inspector">×</button></form></header><div id="inspector-body" aria-live="polite"></div></dialog>
+  <noscript><p>JavaScript is required for the interactive dashboard. Read the available data from the <a href="/graph/summary">graph summary</a>.</p></noscript>
+</body>
+</html>

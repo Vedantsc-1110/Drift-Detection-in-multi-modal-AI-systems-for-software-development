@@ -21,10 +21,12 @@ On POSIX, activate with `source .venv/bin/activate` and set `export PYTHONPATH="
 
 ```powershell
 python scripts/demo_drift_orchestration.py --out .tools/demo
-python serve_contract_api.py --context-store .tools/demo/quads
+python serve_contract_api.py --context-store .tools/demo/quads --source-root .tools/demo/source --demo-context
 ```
 
-Open **http://127.0.0.1:8000/dashboard**. The demo creates a disposable source repository, extracts Java and XML from Git commits, publishes context versions, and records three observer verdicts. Open **Monitoring** to inspect the version comparison, assessment, patches and event timeline. Each demo run needs a fresh output directory. Use `python serve_contract_api.py --demo` to browse the labeled RDF fixtures without the Git workflow.
+Open **http://127.0.0.1:8000/** for the Command Center. The demo creates a disposable source repository, extracts Java and XML from Git commits, publishes context versions, and records three observer verdicts. Open **Drift Detection** to compare versions and follow each assessment into **Impact Analysis** and **Remediation Center**. **Source Explorer** can preview indexed files under the explicitly configured source root. The earlier evidence workspace remains available at `/dashboard`.
+
+Each demo run needs a fresh output directory. Use `python serve_contract_api.py --demo` for a labeled RDF fixture workspace with no recorded agent activity. **Evaluation** reads the published tests and benchmarks separately from the running workspace. [Command Center feature inventory](docs/COMMAND_CENTER_INVENTORY.md)
 
 ## Prepare datasets and build context
 

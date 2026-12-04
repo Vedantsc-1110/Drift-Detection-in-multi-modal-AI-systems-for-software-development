@@ -65,9 +65,17 @@ def main():
     parser.add_argument("--orchestrate-shapes", type=Path, help="Project SHACL constraints on candidate publication")
     parser.add_argument("--monitor-interval", type=float, help="Poll the configured repository every N seconds")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--source-root", type=Path,
+                        help="Allow bounded working-copy previews within this source directory")
+    parser.add_argument("--demo-context", action="store_true",
+                        help="Label a versioned store as generated demonstration data")
     parser.add_argument("--query-timeout", type=float, default=5.0,
                         help="Read-only SPARQL deadline in seconds, at most 120 (default: 5)")
     args = parser.parse_args()
+    if args.source_root is not None and not args.source_root.is_dir():
+        parser.error("--source-root must be an existing directory")
+    if args.demo_context and not args.context_store:
+        parser.error("--demo-context requires --context-store")
     if not 0 < args.query_timeout <= 120:
         parser.error("--query-timeout must be greater than zero and at most 120 seconds")
     if bool(args.orchestrate_repo) != bool(args.orchestrate_state) or (
@@ -128,9 +136,11 @@ def main():
                         stop.set()
                         await task
 
-            print(f"Open http://127.0.0.1:{args.port}/dashboard")
-            serve(create_app(store, context_registry=registry, intent_shapes=shapes,
-                             orchestrator=engine, lifespan=lifecycle, query_timeout=args.query_timeout), args.port)
+            print(f"Open http://127.0.0.1:{args.port}/command-center")
+            serve(create_app(store, data_info={"mode": "demo"} if args.demo_context else None,
+                             context_registry=registry, intent_shapes=shapes,
+                             orchestrator=engine, lifespan=lifecycle, query_timeout=args.query_timeout,
+                             source_root=args.source_root), args.port)
         finally:
             store.close()
         return
@@ -143,9 +153,9 @@ def main():
         try:
             loaded = load_data(store, data, bulk=True)
             print(f"Loaded {store.count()} triples across {len(loaded)} graphs ({mode}).")
-            print(f"Open http://127.0.0.1:{args.port}/dashboard")
+            print(f"Open http://127.0.0.1:{args.port}/command-center")
             serve(create_app(store, data_info={"mode": mode, "source": str(data)},
-                             query_timeout=args.query_timeout), args.port)
+                             query_timeout=args.query_timeout, source_root=args.source_root), args.port)
         except (ValueError, SyntaxError) as exc:
             parser.error(str(exc))
         finally:
