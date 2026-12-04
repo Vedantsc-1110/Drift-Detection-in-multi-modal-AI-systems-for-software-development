@@ -28,20 +28,37 @@ playwright-report/
 test-results/
 ms-playwright/
 
-# Oxigraph / database stores (regenerable via store_graph.py; excluded per spec)
+# Local graph stores, request caches, and database sidecars
 stores/
 .cache/
 .models/
 *.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
 *.sqlite3
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
 *.db
 *.db-journal
-outputs/demo-*/
+*.db-shm
+*.db-wal
+
+# Default runtime output. Previously tracked archives remain versioned.
+/outputs/
+# Curated results in /evaluation/, /outputs-deps/, and /dist/ are versioned.
 
 # Full Apache OFBiz source tree (pinned read-only at dataset/apache-ofbiz-24.09.07,
 # ~114 MB; NOT redistributed — manifests + deterministic extracted artifacts in
 # outputs-deps/ are versioned instead)
-dataset/apache-ofbiz-24.09.07
+/dataset/apache-ofbiz-24.09.07
+/dataset/apache-ofbiz-24.09.07.zip
+/apache-ofbiz-24.09.07.zip
+
+# Official CUAD download. Keep the dataset manifest and small test fixtures.
+/CUAD_v1.json
+/dataset/CUAD_v1.json
 
 # Build / packaging artifacts (regenerable, standard Python ignores)
 .gradle/
@@ -115,3 +132,15 @@ credentials.json
 secrets.json
 secrets.yaml
 secrets.yml
+
+# Local audit, benchmark, and agent demo workspaces
+/.agent-runtime-test*/
+/.remediation-*/
+/.context-audit/
+/.credit-context*/
+/.credit-import-tests/
+/.external-*/
+/.incremental-*/
+/.ofbiz-perf/
+/.prob-audit/
+/.real-agent-local-demo/
