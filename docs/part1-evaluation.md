@@ -113,7 +113,8 @@ meaningful (it can fail).
 - Provenance coverage = with-evidence/total.
 - Direct / inferred / unresolved-fact shares (separate, never blended into
   one "accuracy").
-- Structural precision/recall (sampled only).
+- Sampled structural recall. The legacy precision column repeats recall because
+  the original benchmark contains positive existence checks only.
 - Current: 15 total; 13 correct, 0 partial, 0 incorrect, 2 unresolved;
   coverage 0.8667; resolved correctness 1.0; provenance 1.0;
   structural 1.0/1.0 (35/35).

@@ -1,5 +1,6 @@
 """Probabilistic layer tests. Hermetic except the gated live-Ollama test."""
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -112,7 +113,10 @@ def test_accept_refuses_duplicates_and_lifecycle(tmp_path):
 
 
 def test_live_ollama_gated():
-    client = OllamaClient("qwen2.5:1.5b", timeout=240)
+    model = os.environ.get("OLLAMA_MODEL")
+    if not model:
+        pytest.skip("configure OLLAMA_MODEL for the explicit live smoke test")
+    client = OllamaClient(model, host=os.environ.get("OLLAMA_HOST", "http://localhost:11434"), timeout=240)
     if not client.ping():
         pytest.skip("ollama not reachable; start `ollama serve` + pull a model for the live path")
     facts = [json.loads(x) for x in (PROJECT_ROOT / "outputs" / "order-facts.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]

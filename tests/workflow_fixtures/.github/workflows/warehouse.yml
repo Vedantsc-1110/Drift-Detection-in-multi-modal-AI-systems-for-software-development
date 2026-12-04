@@ -1,0 +1,65 @@
+name: Warehouse delivery
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '15 6 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      warehouse:
+        type: string
+        default: INPUT_DEFAULT_NOT_FOR_GRAPH
+  workflow_call:
+    secrets:
+      warehouse_token:
+        required: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  REPORT_ACCESS: EXPLICIT_ENV_VALUE_NOT_FOR_GRAPH
+  SHARED_REGION: ${{ env.DEFAULT_REGION }}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    name: Validate manifest
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 15
+    if: env.RUN_VALIDATION != ''
+    env:
+      JOB_ACCESS: JOB_INLINE_VALUE_NOT_FOR_GRAPH
+    strategy:
+      max-parallel: 2
+      matrix:
+        warehouse: [MATRIX_ENTRY_NOT_FOR_GRAPH]
+    steps:
+      - name: Validate
+        id: tests
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets['WAREHOUSE_TOKEN'] }}
+          password: ACTION_INPUT_NOT_FOR_GRAPH
+      - name: Validate
+        run: |
+          pytest -q && echo ${REPORT_ACCESS}
+          curl --header 'Authorization: Bearer RUN_LITERAL_NOT_FOR_GRAPH' ${{ secrets.REPORT_API }}
+          TOKEN=ASSIGNMENT_NOT_FOR_GRAPH python -m pytest
+        env:
+          STEP_ACCESS: STEP_INLINE_VALUE_NOT_FOR_GRAPH
+  package:
+    runs-on: ubuntu-latest
+    needs: validate
+    steps:
+      - run: echo $env:REPORT_ACCESS
+  publish:
+    needs: [validate, package]
+    uses: example-org/warehouse/.github/workflows/publish.yml@v1
+    secrets:
+      deploy: ${{ secrets.DEPLOY_KEY }}
+      unused: REUSABLE_SECRET_NOT_FOR_GRAPH
+    with:
+      token: REUSABLE_INPUT_NOT_FOR_GRAPH

@@ -79,7 +79,10 @@ def test_threshold_and_approval_chain(router, stage1):
     result = process_document("P01", DOCS / "procurement_policy.docx", router, stage1)
     labels = [str(o) for _, _, o in result["graph"].triples((None, rdflib.RDFS.label, None))]
     assert any("$50,000" in label and "three approvals" in label for label in labels)
-    assert any("Finance Administrator" in label for label in labels)
+    approval = next(claim for claim in result["scored"] if claim["predicate"] == "requiresApproval")
+    assert "Finance Administrator" in approval["object"]
+    assert approval["supportType"] == "INDIRECT"
+    assert not approval["projected"]
 
 
 def test_corpus_runner_merges(router, stage1):

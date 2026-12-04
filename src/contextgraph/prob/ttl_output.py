@@ -13,10 +13,14 @@ provenance lives in the Stage-1 file.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from rdflib import Graph, Literal, Namespace
-from rdflib.namespace import RDF
+from rdflib.namespace import PROV as PROV_TERMS, RDF
+
+from ..serializer import publish_file
 
 CTX = Namespace("http://context.example.org/")
 PROV = "http://www.w3.org/ns/prov#"
@@ -27,7 +31,10 @@ CONTRACT_CLASSES = {
     "Module", "Service", "Entity", "Field", "JavaClass", "JavaMethod", "ECA",
     "DAG", "Task", "Workflow", "Job", "Step",
     "Document", "BusinessConcept", "Policy", "BusinessRule",
-    "Contract", "Clause", "Party", "Filing", "Section", "RiskFactor",
+    "Contract", "Clause", "Party", "Filing", "Section", "RiskFactor", "ProbabilisticClaim",
+    "Organization", "Person", "Role", "System", "EnterpriseReference", "APIReference", "TechnicalRequirement", "Constraint",
+    "Assumption", "DesignDecision", "ComplianceRequirement",
+    "FinancialFact", "ExtractionObservation",
 }
 
 CONTRACT_PROPS = {
@@ -38,17 +45,41 @@ CONTRACT_PROPS = {
     "dependsOn", "scheduledAt", "operatorType", "triggeredBy", "hasStep",
     "usesAction", "clauseType", "imports", "definedIn", "atLine",
     "sourceLocation", "sourceHash", "businessPurpose",
-    "confidence", "factType", "extractedBy", "supportType",
+    "confidence", "factType", "extractedBy", "supportType", "referencesService",
+    "claimSubject", "claimPredicate", "claimObject", "originalConfidence", "modelProvider", "modelId",
+    "corroborationStatus", "confidencePolicy", "canonicalSubject", "canonicalPredicate",
+    "canonicalObject", "supportingEvidence", "conflictingEvidence", "modelObservations",
+    "fromDocument", "documentName", "documentEvidence", "syntheticDocument",
+    "mentionsOrganization", "mentionsPerson", "mentionsRole", "mentionsService", "mentionsSystem",
+    "referencesAPI", "hasRequirement", "hasConstraint", "hasAssumption", "recordsDecision",
+    "hasComplianceRequirement", "policy", "hasPolicy", "policyRule", "requiresApproval", "threshold",
+    "businessRule", "hasRule", "procedure", "operationalStep",
+    "sourceIdentifier", "sourceText", "datasetVersion", "sourceRevision", "sourcePublisher",
+    "sourceDataset", "sourceLicense", "charStart", "charEnd", "entityRole", "mentionsNamedEntity",
+    "hasParty", "filedBy", "cik", "ticker", "sicCode", "industry", "filingForm", "filingDate",
+    "reportingPeriodEnd", "hasSection", "sectionItem", "hasRiskFactor", "financialEvidence",
+    "hasFinancialFact", "relatedTo", "sourceSection", "sourcePage", "evidenceText",
+    "governingLaw", "projectionStatus", "extractionMethod", "offsetCoordinates",
 }
 
 
+_PROJECTION_METADATA = {CTX.confidence, CTX.factType, CTX.extractedBy, CTX.supportType,
+                        PROV_TERMS.wasGeneratedBy, PROV_TERMS.hadPrimarySource,
+                        PROV_TERMS.atTime, PROV_TERMS.generatedAtTime}
+
+
 def merge_graphs(graphs: list) -> Graph:
-    """Deterministic union (sorted triple order has nooplevel effect on sets)."""
+    """Merge assertions while retaining the first compatibility stamp on a shared node."""
     merged = Graph()
     merged.bind("ctx", CTX)
+    stamped = set()
     for graph in graphs:
+        subjects = set(graph.subjects(CTX.confidence, None))
+        overlapping = subjects & stamped
         for triple in graph:
-            merged.add(triple)
+            if triple[0] not in overlapping or triple[1] not in _PROJECTION_METADATA:
+                merged.add(triple)
+        stamped.update(subjects)
     return merged
 
 
@@ -59,7 +90,16 @@ def write_outputs(graphs: dict, out_dir, generated_note: str = "") -> dict:
     result = {}
     for name, graph in sorted(graphs.items()):
         path = out_dir / name
-        path.write_text(graph.serialize(format="turtle"), encoding="utf-8")
+        with NamedTemporaryFile(dir=out_dir, delete=False) as stream:
+            staged = Path(stream.name)
+        try:
+            with staged.open("wb") as stream:
+                graph.serialize(destination=stream, format="turtle", encoding="utf-8")
+                stream.flush()
+                os.fsync(stream.fileno())
+            publish_file(staged, path)
+        finally:
+            staged.unlink(missing_ok=True)
         result[name] = {"path": str(path), "triples": len(graph)}
     return result
 
@@ -69,7 +109,7 @@ def validate_prob_graph(graph: Graph, deterministic: Graph | None = None) -> lis
     errors = []
     borrowed = set(deterministic.subjects(RDF.type, None)) if deterministic is not None else set()
     for subj in set(graph.subjects(RDF.type, None)):
-        if not str(subj).startswith(str(CTX)) or subj in borrowed:
+        if not str(subj).startswith(str(CTX)) or subj in borrowed or (subj, RDF.type, RDF.Statement) in graph:
             continue
         for rdf_class in graph.objects(subj, RDF.type):
             name = str(rdf_class)[len(str(CTX)):] if str(rdf_class).startswith(str(CTX)) else None

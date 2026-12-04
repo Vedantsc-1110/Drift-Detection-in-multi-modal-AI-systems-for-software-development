@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from urllib.parse import quote
 
@@ -64,7 +65,10 @@ def _esc(text: str) -> str:
 
 
 def _u(uri: str) -> str:
-    return "<%s>" % uri
+    # XPath-derived controller IDs can contain raw brackets. Preserve existing
+    # escapes and encode characters illegal in these RDF identifiers.
+    escaped = re.sub(r'[\x00-\x20<>"{}|^\x60\\\[\]]', lambda match: quote(match[0], safe=""), uri)
+    return "<%s>" % escaped
 
 
 def _lit(text: str) -> str:

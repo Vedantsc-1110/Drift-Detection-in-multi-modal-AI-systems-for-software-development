@@ -1,13 +1,18 @@
-"""Serve a local explorer from demo fixtures or contract pipeline outputs.
+"""Serve the local explorer and monitoring dashboard.
 
 Run ``python serve_contract_api.py --demo`` for the labeled fixture demo, or
 ``python serve_contract_api.py --data outputs/my-run`` for extracted Turtle.
-The source files are read-only; the temporary quad store is discarded on exit.
+Use ``--context-store`` to open persisted checkpoints and events.
 """
 import argparse
+import asyncio
 import sys
+from contextlib import asynccontextmanager
 from tempfile import TemporaryDirectory
 from pathlib import Path
+
+import uvicorn
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
@@ -19,22 +24,28 @@ LOADS = (("structural.ttl", "urn:ofbiz_structural"), ("airflow.ttl", "urn:airflo
          ("bridges.ttl", "urn:bridges"))
 
 
-def load_data(store: ContractStore, directory: Path) -> dict[str, int]:
+def load_data(store: ContractStore, directory: Path, *, bulk=False) -> dict[str, int]:
     """Load canonical output names, with aliases for the original API fixtures."""
     if not directory.is_dir():
         raise ValueError(f"Data directory does not exist: {directory}")
     aliases = {graph: filename for filename, graph in LOADS}
     files = {**GRAPH_FILES, "urn:bridges": "bridges.ttl"}
+    loader = store.load_initial_file if bulk else store.load_file
     loaded = {}
     for graph, filename in files.items():
         path = directory / filename
         if not path.is_file():
             path = directory / aliases.get(graph, filename)
         if path.is_file():
-            loaded[graph] = store.load_file(path, graph)
+            loaded[graph] = loader(path, graph)
     if not loaded:
         raise ValueError("No recognized Turtle files found. Use --demo or a contract pipeline output directory.")
     return loaded
+
+
+def serve(app, port):
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
 def main():
@@ -42,9 +53,87 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--data", type=Path, help="Directory containing contract .ttl outputs")
     source.add_argument("--demo", action="store_true", help="Load curated API test fixtures")
+    source.add_argument("--context-store", type=Path, help="Open an initialized agent-context Oxigraph store")
+    parser.add_argument("--intent-shapes", type=Path, help="Optional SHACL shapes for proposed agent code")
+    parser.add_argument("--orchestrate-repo", type=Path, help="Git repository to assess in the server process")
+    parser.add_argument("--orchestrate-state", type=Path, help="Orchestration journal directory")
+    parser.add_argument("--orchestrate-seed", help="Tracked Turtle seed used by the orchestrator")
+    parser.add_argument("--orchestrate-documents", help="Repository-relative directory of tracked enterprise documents")
+    parser.add_argument("--orchestrate-semantic-documents", action="store_true",
+                        help="Run local LLM extraction on tracked documents")
+    parser.add_argument("--orchestrate-partitions", help="Repository-relative directory of tracked canonical Turtle")
+    parser.add_argument("--orchestrate-shapes", type=Path, help="Project SHACL constraints on candidate publication")
+    parser.add_argument("--monitor-interval", type=float, help="Poll the configured repository every N seconds")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--query-timeout", type=float, default=5.0,
+                        help="Read-only SPARQL deadline in seconds, at most 120 (default: 5)")
     args = parser.parse_args()
-    import uvicorn
+    if not 0 < args.query_timeout <= 120:
+        parser.error("--query-timeout must be greater than zero and at most 120 seconds")
+    if bool(args.orchestrate_repo) != bool(args.orchestrate_state) or (
+        args.orchestrate_repo and not args.context_store
+    ):
+        parser.error("orchestration requires --context-store, --orchestrate-repo and --orchestrate-state")
+    if not args.orchestrate_repo and any((args.orchestrate_seed, args.orchestrate_documents,
+                                         args.orchestrate_partitions, args.orchestrate_shapes,
+                                         args.orchestrate_semantic_documents)):
+        parser.error("orchestration source options require --orchestrate-repo")
+    if args.monitor_interval is not None and (not args.orchestrate_repo or args.monitor_interval <= 0):
+        parser.error("--monitor-interval requires orchestration and a positive interval")
+    if args.context_store:
+        from rdflib import Graph
+        from contextgraph.drift.orchestration import CandidateRejected, Orchestrator
+        from contextgraph.drift.registry import ContextRegistry
+
+        store = ContractStore(args.context_store)
+        try:
+            registry = ContextRegistry(store)
+            shapes = Graph().parse(args.intent_shapes, format="turtle") if args.intent_shapes else None
+            publication_shapes = (Graph().parse(args.orchestrate_shapes, format="turtle")
+                                  if args.orchestrate_shapes else None)
+            engine = (Orchestrator(registry, args.orchestrate_repo, args.orchestrate_state,
+                                   seed_path=args.orchestrate_seed, shapes=publication_shapes,
+                                   documents_dir=args.orchestrate_documents, partitions_dir=args.orchestrate_partitions,
+                                   semantic_documents=args.orchestrate_semantic_documents)
+                      if args.orchestrate_repo else None)
+
+            @asynccontextmanager
+            async def lifecycle(_):
+                stop = asyncio.Event()
+
+                async def poll():
+                    previous = None
+                    while not stop.is_set():
+                        try:
+                            if engine.repo.head.is_valid():
+                                head = engine.repo.head.commit.hexsha
+                                if head != previous:
+                                    try:
+                                        await asyncio.to_thread(engine.run, head, trigger="monitor")
+                                    except CandidateRejected:
+                                        pass  # Already persisted by the orchestrator.
+                                    previous = head
+                        except Exception as exc:
+                            print(f"Repository monitor: {exc}", file=sys.stderr)
+                        try:
+                            await asyncio.wait_for(stop.wait(), timeout=args.monitor_interval)
+                        except TimeoutError:
+                            continue
+
+                task = asyncio.create_task(poll()) if args.monitor_interval else None
+                try:
+                    yield
+                finally:
+                    if task:
+                        stop.set()
+                        await task
+
+            print(f"Open http://127.0.0.1:{args.port}/dashboard")
+            serve(create_app(store, context_registry=registry, intent_shapes=shapes,
+                             orchestrator=engine, lifespan=lifecycle, query_timeout=args.query_timeout), args.port)
+        finally:
+            store.close()
+        return
 
     data = (Path(__file__).resolve().parent / "tests/fixtures/contract/api" if args.demo else args.data).resolve()
     fixture_root = Path(__file__).resolve().parent / "tests/fixtures"
@@ -52,17 +141,15 @@ def main():
     with TemporaryDirectory(prefix="context-atlas-") as directory:
         store = ContractStore(Path(directory) / "quads")
         try:
-            loaded = load_data(store, data)
+            loaded = load_data(store, data, bulk=True)
             print(f"Loaded {store.count()} triples across {len(loaded)} graphs ({mode}).")
             print(f"Open http://127.0.0.1:{args.port}/dashboard")
-            uvicorn.run(create_app(store, data_info={"mode": mode, "source": str(data)}),
-                        host="127.0.0.1", port=args.port, log_level="warning")
-        except ValueError as exc:
+            serve(create_app(store, data_info={"mode": mode, "source": str(data)},
+                             query_timeout=args.query_timeout), args.port)
+        except (ValueError, SyntaxError) as exc:
             parser.error(str(exc))
         finally:
             store.close()
-            # Release the embedded store lock before TemporaryDirectory cleans up.
-            del store._store
 
 
 if __name__ == "__main__":

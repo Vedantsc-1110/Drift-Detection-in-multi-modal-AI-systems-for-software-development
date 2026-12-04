@@ -60,14 +60,14 @@ def test_sections_typed():
     assert len(risk_paragraphs(body_1a)) == 3
 
 
-def test_module_references_linked(result):
+def test_lexical_module_suggestions_remain_candidates(result):
     graph = result["graph"]
-    assert result["errors"] == [] and result["skipped"] == []
+    assert result["errors"] == []
     filing = CTX["Filing/ACME-2025-10K"]
     assert (filing, rdflib.RDF.type, CTX.Filing) in graph
-    linked = {str(o).rsplit("/", 1)[-1] for o in graph.objects(filing, CTX.referencesModule)}
-    assert linked == {"Order", "Accounting"}
-    assert (CTX["Module/Order"], rdflib.RDF.type, CTX.Module) in graph
+    assert not list(graph.objects(filing, CTX.referencesModule))
+    assert {claim["object"] for claim in result["skipped"] if claim["predicate"] == "referencesModule"} == {
+        "Order", "Accounting"}
 
 
 def test_section_and_risk_nodes(result):
@@ -81,12 +81,16 @@ def test_section_and_risk_nodes(result):
 
 def test_mentions_process_and_provenance(result, stage1):
     graph = result["graph"]
-    assert (CTX["Section/ACME-2025-10K/1"], CTX.mentionsProcess, CTX["createOrder"]) in graph
+    assert (CTX["Section/ACME-2025-10K/1"], CTX.mentionsProcess, CTX["createOrder"]) not in graph
+    assert any(claim["object"] == "createOrder" for claim in result["skipped"])
     for subj in set(graph.subjects(rdflib.RDF.type, None)):
         if not str(subj).startswith(str(CTX)):
             continue
         assert next(graph.objects(subj, CTX.confidence), None) is not None, subj
-        assert (subj, CTX.factType, rdflib.Literal("probabilistic")) in graph, subj
+        allowed = {"probabilistic", "deterministic"} if (
+            subj, rdflib.RDF.type, rdflib.RDF.Statement
+        ) in graph else {"probabilistic"}
+        assert str(graph.value(subj, CTX.factType)) in allowed, subj
         assert next(graph.objects(subj, CTX.extractedBy), None) is not None, subj
         assert next(graph.objects(subj, rdflib.URIRef("http://www.w3.org/ns/prov#hadPrimarySource")), None) is not None, subj
         assert next(graph.objects(subj, CTX.supportType), None) is not None, subj

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from io import BytesIO, TextIOWrapper
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,6 +26,21 @@ class ParseContext:
     artifact: Artifact
     tree: object = None  # lxml element tree, set by parsers
     file_index: int = 0
+    warnings: list[str] = field(default_factory=list)
+    source: bytes | None = field(default=None, repr=False)
+    _xpaths: dict = field(default_factory=dict, repr=False)
+
+    def read_bytes(self, path):
+        return self.source if self.source is not None else path.read_bytes()
+
+    def read_text(self, path, *, encoding="utf-8", errors="strict"):
+        with TextIOWrapper(BytesIO(self.read_bytes(path)), encoding=encoding, errors=errors) as stream:
+            return stream.read()
+
+    def xpath(self, element):
+        if element not in self._xpaths:
+            self._xpaths[element] = self.tree.getpath(element)
+        return self._xpaths[element]
 
 
 def sha256_file(path: Path) -> str:
@@ -35,20 +51,21 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def artifact_for(repo_root: Path, path: Path, artifact_type: str) -> Artifact:
+def artifact_for(repo_root: Path, path: Path, artifact_type: str, *, digest=None) -> Artifact:
     rel = path.relative_to(repo_root).as_posix()
     return Artifact(
         repo_id=REPO_ID,
         relpath=rel,
-        sha256=sha256_file(path),
+        sha256=digest if digest is not None else sha256_file(path),
         artifact_type=artifact_type,
     )
 
 
-def parse_xml(path: Path):
+def parse_xml(path: Path, *, source=None):
     """Parse XML with line numbers. Raises on malformed input (caller records)."""
-    parser = etree.XMLParser(remove_comments=False, recover=False)
-    return etree.parse(str(path), parser)
+    parser = etree.XMLParser(remove_comments=False, recover=False, resolve_entities=False, no_network=True)
+    return etree.parse(str(path), parser) if source is None else etree.parse(
+        BytesIO(source), parser, base_url=str(path))
 
 
 def localname(element) -> str:

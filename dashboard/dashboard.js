@@ -1,9 +1,9 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const fields = { confidence: $("confidence"), factType: $("factType"), graph: $("graphFilter"), search: $("search") };
-const defaults = { confidence: "all", factType: "both", graph: "", search: "" };
-const graphNames = { "urn:ofbiz_structural": "Code & data", "urn:airflow": "Airflow workflows", "urn:cicd": "CI/CD workflows", "urn:ofbiz_semantic": "Code semantics", "urn:document_semantic": "Document semantics", "urn:cuad": "Contracts", "urn:edgar": "SEC filings", "urn:bridges": "Cross-source bridges" };
+const fields = { confidence: $("confidence"), factType: $("factType"), graph: $("graphFilter"), search: $("search"), source: $("sourceFile") };
+const defaults = { confidence: "all", factType: "both", graph: "", search: "", source: "" };
+const graphNames = { "urn:ground_truth": "Current context", "urn:ofbiz_structural": "Code & data", "urn:airflow": "Airflow workflows", "urn:cicd": "CI/CD workflows", "urn:ofbiz_semantic": "Code semantics", "urn:document_semantic": "Document semantics", "urn:cuad": "Contracts", "urn:edgar": "SEC filings", "urn:bridges": "Cross-source bridges" };
 const emptyInspector = $("provenance").firstElementChild.cloneNode(true);
 let currentPayload = { nodes: [], edges: [] };
 let network = null;
@@ -43,7 +43,7 @@ function message(title, body, retry = false) {
   $("retry").hidden = !retry;
 }
 async function getJSON(url, signal) {
-  const response = await fetch(url, { signal, headers: { Accept: "application/json" } });
+  const response = await fetch(url, { signal, cache: "no-store", headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error(`Request failed (${response.status})`);
   return response.json();
 }
@@ -111,7 +111,11 @@ async function selectNode(uri, focus = false, emphasize = true) {
   if (emphasize) revealOnMobile(panel.closest(".inspector"));
   const params = new URLSearchParams({ uri, graph: displayedParams.get("graph") || selected.graph || "" });
   try {
-    const prov = await getJSON("/node?" + params, controller.signal);
+    const [prov, witnesses] = await Promise.all([
+      getJSON("/node?" + params, controller.signal),
+      getJSON("/assertions?" + new URLSearchParams({subject: uri, graph: params.get("graph")}), controller.signal)
+        .catch(() => null)
+    ]);
     if (selection !== selectionRequest) return;
     renderInspectorHeading(panel, selected, prov.label || selected.label);
     const confidence = inspectSection("Extraction confidence");
@@ -135,6 +139,11 @@ async function selectNode(uri, focus = false, emphasize = true) {
     source.append(element("p", prov.line ? `Line ${prov.line}${prov.location && prov.location !== `Line ${prov.line}` ? ` · ${prov.location}` : ""}` : prov.location || "Source location unavailable", "source-location"));
     appendDetails(source, [["Extractor / model", prov.extractedBy || (prov.generatedBy ? localName(prov.generatedBy) : "")], ["Evidence graph", graphNames[prov.graph] || prov.graph]]);
     panel.append(source);
+    if (witnesses?.assertions.length) {
+      const details = inspectSection("Assertion-level provenance");
+      appendWitnesses(details, witnesses.assertions);
+      panel.append(details);
+    }
     const connections = connectedEdges(uri);
     const relationships = inspectSection(`Visible connections (${connections.length})`);
     if (!connections.length) relationships.append(element("p", "No connected item is visible under the current filters.", "inspector-note"));
@@ -149,7 +158,7 @@ async function selectNode(uri, focus = false, emphasize = true) {
     panel.append(relationships);
     const technical = element("details", undefined, "inspect-technical"); technical.append(element("summary", "Technical details"));
     appendDetails(technical, [["Node URI", uri], ["Graph memberships", (selected.graphs || [prov.graph]).map(graph => graphNames[graph] || graph).join(", ")], ["Generated at", prov.generatedAt]]);
-    panel.append(technical, element("p", "A node’s source does not establish evidence for every connected arrow. Source text is not exposed by this API.", "inspector-note"));
+    panel.append(technical, element("p", "Select a recorded arrow to view its own source witnesses.", "inspector-note"));
     // Evidence can expand the page after the loading state; reveal it again
     // once its final height exists, rather than stopping at the old scroll limit.
     if (emphasize) revealOnMobile(panel.closest(".inspector"));
@@ -161,6 +170,21 @@ async function selectNode(uri, focus = false, emphasize = true) {
     retry.addEventListener("click", () => selectNode(uri)); panel.append(retry);
   } finally { clearTimeout(timeout); if (evidenceRequest === controller) evidenceRequest = null; }
 }
+function appendWitnesses(panel, witnesses) {
+  for (const witness of witnesses.slice(0, 20)) {
+    const row = element("details");
+    row.append(element("summary", readable(witness.predicate) + " · " + (witness.location || witness.source || "Source unavailable")));
+    appendDetails(row, [["Source", witness.source], ["Location", witness.location], ["Line", witness.line],
+      ["Page", witness.page], ["Section", witness.section], ["XPath", witness.xpath],
+      ["Extractor", witness.extractor], ["Confidence", percent(witness.confidence)], ["Recorded time", witness.time],
+      ["Original confidence", percent(witness.originalConfidence)], ["Model", witness.modelId],
+      ["Support", witness.supportType], ["Source SHA-256", witness.sourceHash], ["Bridge status", witness.bridgeStatus],
+      ["Evidence graph", witness.partition]]);
+    panel.append(row);
+  }
+  if (witnesses.length > 20) panel.append(element("p", "Showing the first 20 source witnesses.", "inspector-note"));
+}
+
 function showEdge(edge) {
   if (!edge) return;
   selectionRequest += 1;
@@ -178,7 +202,22 @@ function showEdge(edge) {
   appendDetails(evidence, [["Recorded predicate", edge.label], ["Relationship graph", graphNames[edge.graph] || edge.graph]]); panel.append(evidence);
   const endpoints = inspectSection("Explore endpoints");
   endpoints.append(inspectLink(`Source · ${from.label}`, edge.from), inspectLink(`Target · ${to.label}`, edge.to));
-  panel.append(endpoints, element("p", "This arrow is recorded in the graph. Endpoint provenance is available above; per-arrow source and calibrated confidence are not exposed by this API.", "inspector-note"));
+  const perArrow = element("p", "Loading per-arrow source witnesses…", "inspector-note");
+  panel.append(endpoints, perArrow);
+  const controller = new AbortController();
+  evidenceRequest = controller;
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  const params = new URLSearchParams({subject: edge.from, predicate: edge.predicate || "", object: edge.to, graph: edge.graph || ""});
+  getJSON("/assertions?" + params, controller.signal).then(({assertions}) => {
+    if (selectedEdge !== edge) return;
+    perArrow.textContent = assertions.length ? "Per-arrow source witnesses" : "No per-arrow provenance was recorded.";
+    appendWitnesses(evidence, assertions);
+  }).catch(() => {
+    if (selectedEdge === edge) perArrow.textContent = "Per-arrow provenance could not be loaded.";
+  }).finally(() => {
+    clearTimeout(timeout);
+    if (evidenceRequest === controller) evidenceRequest = null;
+  });
   revealOnMobile(panel.closest(".inspector"));
 }
 function category(node) {
@@ -360,18 +399,26 @@ function renderSources() {
 function updateSourceSelection() { for (const button of document.querySelectorAll(".source-button[data-graph-id]")) button.setAttribute("aria-pressed", String(button.dataset.graphId === fields.graph.value)); }
 function applySummary(metadata) {
   summary = metadata;
-  const selected = fields.graph.value; fields.graph.replaceChildren(new Option("All source graphs", ""));
+  const selected = fields.graph.value; fields.graph.replaceChildren(new Option(summary.contextVersion ? "Current context" : "All source graphs", ""));
   for (const graph of summary.graphs) fields.graph.add(new Option(`${graphNames[graph.id] || graph.id} (${graph.triples})`, graph.id));
-  if (selected && !summary.graphs.some(graph => graph.id === selected)) fields.graph.add(new Option(selected + " (not loaded)", selected));
+  if (selected && !summary.graphs.some(graph => graph.id === selected)) fields.graph.add(new Option(selected, selected));
   fields.graph.value = selected; $("graphCount").textContent = summary.graphs.length;
   $("connection").textContent = summary.mode === "demo" ? "Demo fixtures · Local store" : "Local graph store"; $("connection").dataset.state = "ready";
-  $("dataScope").textContent = `${summary.mode === "demo" ? "Demo data: curated test fixtures." : "Local data: loaded Turtle files."} Source: ${summary.source}. Stored facts only; runtime agent monitoring and automatic remediation are not connected.`;
+  $("dataScope").textContent = `${summary.mode === "demo" ? "Demo data: curated test fixtures." : "Local graph data."} Source: ${summary.source}.${summary.liveMonitoring ? " Recorded drift events appear in Monitoring." : " Graph-only mode. Agent monitoring is unavailable."}`;
   renderSources();
 }
-async function loadGraph(saveURL = true) {
+async function loadGraph(saveURL = true, newContext = false) {
   if (request) request.abort();
   const controller = new AbortController(); request = controller;
   const timeout = setTimeout(() => controller.abort(), 15000), params = currentParams();
+  if (newContext) {
+    resetInspector();
+    currentPayload = {nodes: [], edges: []};
+    hasLoaded = false;
+    renderDirectory();
+    paintGraph();
+    for (const id of ["nodeCount", "edgeCount", "inferredCount"]) $(id).textContent = "—";
+  }
   if (saveURL) {
     const visible = new URLSearchParams();
     for (const [name, value] of params) if (value !== defaults[name]) visible.set(name, value);
@@ -395,12 +442,12 @@ async function loadGraph(saveURL = true) {
     if (metadata.status === "fulfilled" && Array.isArray(metadata.value.graphs)) applySummary(metadata.value);
     $("nodeCount").textContent = currentPayload.nodes.length; $("edgeCount").textContent = currentPayload.edges.length;
     $("inferredCount").textContent = currentPayload.nodes.filter(node => node.factType === "probabilistic").length;
-    renderDirectory(); setStatus(`${currentPayload.nodes.length} nodes · ${currentPayload.edges.length} relationships${!currentPayload.edges.length && currentPayload.nodes.length ? " · No connections within these filters" : ""}`); paintGraph();
+    renderDirectory(); setStatus(`${currentPayload.nodes.length} nodes · ${currentPayload.edges.length} relationships${!currentPayload.edges.length && currentPayload.nodes.length ? " · No connections within these filters" : ""}${currentPayload.truncated ? " · Display limit reached; narrow filters" : ""}`); paintGraph();
     const filtered = [...params].some(([name, value]) => value !== defaults[name]);
     if (!currentPayload.nodes.length) message(filtered ? "No nodes match these filters." : "The graph store is empty.", fields.search.value ? `No visible item matches “${fields.search.value}”. Reset filters to explore the full graph.` : filtered ? "Reset filters to see all available nodes." : "Start the server with --demo to explore the sample, or load extracted Turtle files into the local store.");
     if (metadata.status !== "fulfilled" || !Array.isArray(metadata.value.graphs)) {
       $("connection").textContent = "Graph loaded · Source details unavailable"; $("connection").dataset.state = "error";
-      $("dataScope").textContent = "Graph data is available, but source details could not load. Apply filters to retry. This dashboard does not monitor running agents.";
+      $("dataScope").textContent = "Graph data is available, but source details could not load. Apply filters to retry.";
     }
     $("updated").textContent = `Loaded ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
     // Useful first impression without moving the viewport or keyboard focus.
@@ -414,7 +461,7 @@ async function loadGraph(saveURL = true) {
     const reason = location.protocol === "file:" ? "Open the served page at http://127.0.0.1:8000/dashboard after starting the server." : "Check that the local server is still running, then retry.";
     setStatus(`${currentPayload.nodes.length ? "Refresh failed. Showing the previous graph; filters have not been applied. " : "Could not load graph data. "}${reason}`, "error");
     message(currentPayload.nodes.length ? "Refresh failed. Previous graph retained." : "Could not load the context graph.", reason, true);
-    $("dataScope").textContent = "Source details could not be refreshed. Any graph still visible is from the previous successful load. This dashboard does not monitor running agents.";
+    $("dataScope").textContent = "Source details could not be refreshed. Any graph still visible is from the previous successful load.";
   } finally {
     clearTimeout(timeout);
     if (request === controller) {
@@ -432,7 +479,9 @@ function switchView(view) {
 }
 function exportGraph() {
   if (!hasLoaded) return;
-  const output = { exportedAt: new Date().toISOString(), filters: Object.fromEntries(displayedParams), ...currentPayload };
+  const filters = Object.fromEntries(displayedParams);
+  if (!filters.source) delete filters.source;
+  const output = { exportedAt: new Date().toISOString(), filters, ...currentPayload };
   const url = URL.createObjectURL(new Blob([JSON.stringify(output, null, 2)], { type: "application/json" }));
   const link = element("a"); link.href = url; link.download = "context-atlas-graph.json";
   document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);

@@ -77,3 +77,18 @@ def test_versions_are_write_once(tmp_path):
     create_version(tmp_path, "n", _triples("vn.ttl"), set(), "abc123", "urn:version_n")
     with pytest.raises(ValueError):
         create_version(tmp_path, "n", _triples("vn.ttl"), set(), "abc123", "urn:version_n")
+
+
+def test_recover_matching_uncommitted_file_and_verify_digest(tmp_path):
+    graph = rdflib.Graph()
+    for triple in _triples("vn.ttl"):
+        graph.add(triple)
+    target = tmp_path / "version_orphan.ttl"
+    graph.serialize(target, format="turtle")
+    with pytest.raises(FileNotFoundError, match="no committed manifest"):
+        load_version(tmp_path, "orphan")
+    recovered = create_version(tmp_path, "orphan", graph, set(), "abc123", "urn:version_orphan")
+    assert recovered["sha256"] and recovered["parent_id"] is None
+    target.write_text("# tampered\n")
+    with pytest.raises(ValueError, match="checksum"):
+        load_version(tmp_path, "orphan")

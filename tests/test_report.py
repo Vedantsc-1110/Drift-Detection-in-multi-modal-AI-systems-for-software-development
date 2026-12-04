@@ -58,7 +58,8 @@ def test_report_sections_and_counts(reports):
     assert report["services_discovered"] == 467
     assert report["entities_discovered"] == 53
     assert report["eca_rules_discovered"] == 111
-    assert report["source_files_analyzed"] == 17
+    # The legacy files plus seven OFBiz controllers in the expanded extraction scope.
+    assert report["source_files_analyzed"] == 17 + 7
     assert report["facts_extracted"] == report["direct_facts"] + report["inferred_facts"]
     assert report["direct_facts"] > 3000 and report["inferred_facts"] > 100
     assert "storeOrder" in report["service_names"]

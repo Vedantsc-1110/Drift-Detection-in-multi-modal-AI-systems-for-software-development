@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -37,9 +38,15 @@ def _sorted_key(fact):
 
 def run(repo_root, component_name, out_dir, include_dependencies=False):
     repo_root = Path(repo_root)
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", component_name):
+        raise ValueError("component must be a single OFBiz application name")
+    applications = (repo_root / "applications").resolve()
+    comp_dir = applications / component_name
+    if not comp_dir.is_dir() or not comp_dir.resolve().is_relative_to(applications):
+        raise ValueError(f"OFBiz application directory is unavailable: {comp_dir}")
+    repo_root = repo_root.resolve()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    comp_dir = repo_root / "applications" / component_name
 
     discovered = discover(comp_dir, repo_root, include_dependencies)
     files_meta = []

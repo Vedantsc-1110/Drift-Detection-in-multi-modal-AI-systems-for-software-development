@@ -19,6 +19,7 @@ ctx:findOrders a ctx:Service ;
 
 ctx:createOrder a ctx:Service ;
     rdfs:label "createOrder" ;
+    rdfs:comment "The purpose is to Capture and fulfil customer orders end to end. createOrder belongs to concept OrderCapture." ;
     ctx:engine "java" ;
     ctx:hasOutputParam ctx:createOrder_orderId ;
     ctx:definedIn <file:///ofbiz/order/servicedef/services.xml> ;

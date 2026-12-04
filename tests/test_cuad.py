@@ -82,5 +82,6 @@ def test_entity_links_to_stage1(rows, stage1):
     router = Router(_FakeClient(RECORDED.read_text(encoding="utf-8")), _FakeClient("[]"))
     result = extract_contract(rows[0], router, stage1)
     graph = result["graph"]
-    assert result["errors"] == [] and result["skipped"] == []
+    assert result["errors"] == []
     assert (CTX["Clause/CUAD-SVC-001/Payment%20Terms"], CTX.mentionsEntity, CTX["Invoice"]) in graph
+    assert [claim["object"] for claim in result["skipped"]] == ["OrderHeader"]

@@ -18,6 +18,8 @@ import re
 import sys
 from pathlib import Path
 
+from rdflib.namespace import OWL, RDF
+
 import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -33,27 +35,8 @@ GENERATED_AT = "2026-01-01T00:00:00+00:00"
 EXPECTED_FILES = ("ofbiz_structural.ttl", "airflow.ttl", "cicd.ttl")
 
 PROV = "http://www.w3.org/ns/prov#"
-EXTRACTORS = {str(CTX.XmlEtreeExtractor), str(CTX.TreeSitterExtractor), str(CTX.PythonAstExtractor), str(CTX.YamlExtractor)}
-
-ALLOW_CLASSES = {
-    "Service", "ServiceParam", "Entity", "ViewEntity", "Field", "Relation",
-    "ECA", "Condition", "ECAAction", "Route", "ModuleDependency",
-    "JavaClass", "JavaMethod", "Import", "Call",
-    "DAG", "Task", "Workflow", "Job", "Step",
-}
-
-ALLOW_PROPS = {
-    "definedIn", "atLine", "sourceLocation", "sourceHash", "confidence", "factType",
-    "engine", "implementedBy", "paramType", "mode", "fieldType", "isPrimaryKey",
-    "relationType", "relatesTo", "keyMap", "triggerEntity", "triggerService",
-    "operation", "event", "condField", "condOperator", "condValue",
-    "callsService", "uri", "eventType", "eventInvoke", "dependsOnModule",
-    "configuration", "returnType", "hasParam", "calls", "receiver", "imports",
-    "scheduledAt", "operatorType", "inDAG", "usesAction", "runCommand", "usesSecret",
-    "hasInputParam", "hasOutputParam", "dependsOn", "triggeredBy", "hasStep",
-    "referencesService", "triggersService", "triggeredOnEntity",
-    "triggeredOnService", "operatesOn", "relationTo",
-}
+EXTRACTORS = {str(extractor) for extractor in (CTX.XmlEtreeExtractor, CTX.TreeSitterExtractor,
+                                              CTX.PythonAstExtractor, CTX.YamlExtractor, CTX.FreeMarkerExtractor)}
 
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -115,12 +98,18 @@ def test_only_documented_classes_and_properties(contract_outputs):
         for _, pred, _ in graph:
             if str(pred).startswith(str(CTX)):
                 seen_props.add(str(pred)[len(str(CTX)):])
-    assert seen_classes - ALLOW_CLASSES == set(), "undocumented classes: %s" % (seen_classes - ALLOW_CLASSES)
-    assert seen_props - ALLOW_PROPS == set(), "undocumented properties: %s" % (seen_props - ALLOW_PROPS)
+    ontology = rdflib.Graph().parse(PROJECT_ROOT / "ontology" / "contract-ontology.ttl", format="turtle")
+    allowed_classes = {str(term)[len(str(CTX)):] for term in ontology.subjects(RDF.type, OWL.Class)}
+    allowed_props = {str(term)[len(str(CTX)):] for kind in (OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property)
+                     for term in ontology.subjects(RDF.type, kind)}
+    assert seen_classes <= allowed_classes, seen_classes - allowed_classes
+    assert seen_props <= allowed_props, seen_props - allowed_props
     assert {"Service", "DAG", "Workflow"} <= seen_classes
 
 
-def test_prov_attime_never_emitted(contract_outputs):
+def test_prov_attime_is_emitted_only_for_statement_witnesses(contract_outputs):
     _, graphs = contract_outputs
     for name, graph in graphs.items():
-        assert len(list(graph.subject_objects(rdflib.URIRef(PROV + "atTime")))) == 0, name
+        records = set(graph.subjects(rdflib.URIRef(PROV + "atTime"), None))
+        assert records, name
+        assert records == set(graph.subjects(rdflib.RDF.type, rdflib.RDF.Statement)), name

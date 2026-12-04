@@ -74,9 +74,17 @@ def _run_all(workdir):
     docs = documents.process_corpus(
         [FIX / "docs" / "procurement_policy.docx", FIX / "docs" / "procurement_notice.pdf"],
         _router("recorded_policy_semantic.json"), ["P01-docx", "P01-pdf"], stage1, GENERATED_AT)["graph"]
-    cuad_graph = merge_graphs([
+    contracts = [
         cuad.extract_contract(row, _router("recorded_cuad_semantic.json"), stage1, GENERATED_AT)["graph"]
-        for row in load_cuad_rows(FIX / "cuad" / "sample_contracts.json")])
+        for row in load_cuad_rows(FIX / "cuad" / "sample_contracts.json")]
+    clause = "The supplier shall retain every OrderHeader record."
+    heading = "Order Records: "
+    order_contract = {"contract_id": "CUAD-ORDER-TEST", "title": "Order Processing Agreement",
+                      "text": heading + clause, "clauses": [{"category": "Order Records", "text": clause,
+                          "start": len(heading), "end": len(heading) + len(clause)}]}
+    contracts.append(cuad.extract_contract(order_contract, _router("recorded_order_contract_semantic.json"),
+                                          stage1, GENERATED_AT)["graph"])
+    cuad_graph = merge_graphs(contracts)
     filing = edgar.extract_filing(
         "ACME-2025-10K", (FIX / "edgar" / "sample_10k.txt").read_text(encoding="utf-8"),
         _router("recorded_edgar_semantic.json"), stage1, GENERATED_AT)["graph"]
@@ -129,6 +137,7 @@ def test_union_validates_and_api_answers(tmp_path):
         client = starlette_testclient.TestClient(create_app(ctx["store"]))
         contracts = client.get("/contracts/for-module").json()["rows"]
         assert any("CUAD" in r["contract"] or "Agreement" in r["contract"] for r in contracts)
+        assert {row["contract"] for row in contracts} == {"Order Processing Agreement"}
         strict = client.get("/facts/low-confidence", params={"threshold": 0.5}).json()["rows"]
         assert strict == []
         loose = client.get("/facts/low-confidence", params={"threshold": 0.9}).json()["rows"]

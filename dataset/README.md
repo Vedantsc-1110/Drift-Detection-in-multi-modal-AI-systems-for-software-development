@@ -1,6 +1,26 @@
-# Enterprise Context Identification Dataset (v1.0)
+# Datasets and research fixtures
 
-## 1. What this dataset contains
+The [34-document enterprise extraction corpus](enterprise-documents/README.md)
+combines the 20 historical DOCX documents with 14 distinct additions. It is the
+manifest-driven input for the current DOCX/PDF extraction pipeline. The
+sections below describe the original v1.0 dataset and its historical
+ground truth and source-validation scope.
+
+## Setup
+
+- Apache OFBiz 24.09.07 is an external source checkout. Set `OFBIZ_ROOT`
+  and follow [OFBiz extraction](../HowToRun.md#5-extract-ofbiz-2409).
+- The synthetic [enterprise corpus](enterprise-documents/README.md) contains
+  34 manifest-listed DOCX and PDF documents. Use the supplied manifest to
+  preserve stable source identifiers.
+- CUAD v1 is pinned to the original Atticus Project archive. SEC EDGAR
+  input consists of public filings with accession and source URLs. Follow
+  the [public corpora guide](../docs/public-corpora.md).
+- Airflow, GitHub Actions, FinPay, held-out drift, and sample filing inputs
+  are fixtures. Their measured results are reported separately from real
+  upstream data. See the [evaluation protocol](../evaluation/system/README.md).
+
+## 1. What the historical dataset contains
 
 Two parts are referenced: (a) Apache OFBiz 24.09.07 (external, read-only source;
 **not bundled in this checkout**), and (b) 20 synthetic enterprise documents about a
@@ -47,7 +67,7 @@ presented as DIRECT.
 
 ## 7. What negative cases mean
 
-`ground_truth/negative_cases.yaml` lists 18 claims that are false or
+`synthetic-enterprise/ground_truth/negative_cases.yaml` lists 18 claims that are false or
 unsupported (nonexistent services/entities, wrong keys, fabricated rules).
 Each states why it is unsupported and the expected verdict (UNSUPPORTED,
 NOT_FOUND, or PARTIALLY_SUPPORTED). They measure hallucination resistance.
@@ -73,10 +93,9 @@ Order plus order-entitymodel.xml scope only (467 services, 112 base entities,
 design; Java/Groovy bodies unparsed in the historical baseline (a separate contract AST path now exists); live business meaning not yet evaluated;
 synthetic docs are controlled, not a substitute for real enterprise text.
 
-## Validation status on 2026-10-17
+## Validation
 
-Corpus structure is present: 20 documents, 72 mapped facts, 18 negatives, and
-78 cross-document links. The 20 Markdown distribution copies match their sources.
-The validator fails 40 source-path checks without the unbundled OFBiz checkout;
-this is not a successful full source validation. Archived counts describe a
-previous extraction, not a rerun performed during the UI repair.
+Run `python scripts/validate_dataset.py` with the pinned OFBiz tree exposed at
+the legacy dataset path to check original references. The manifest-driven
+34-document extraction and current scored datasets are assessed by
+`python evaluate.py system`. See the final report for the measured scope.

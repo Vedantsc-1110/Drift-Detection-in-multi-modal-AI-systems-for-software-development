@@ -1,0 +1,92 @@
+[
+  {
+    "id": "service-deletion",
+    "files": [
+      "services/booking.xml"
+    ],
+    "before": "ctx:removedService a ctx:Service ; ctx:signature \"send()\" . ctx:gateway ctx:invokesService ctx:removedService .",
+    "after": "",
+    "expected": {
+      "booking": [
+        [
+          "Code Drift"
+        ],
+        "HIGH",
+        "RE-PLAN"
+      ],
+      "reporting": [
+        [
+          "Code Drift"
+        ],
+        "MEDIUM",
+        "RE-BRIEF"
+      ]
+    }
+  },
+  {
+    "id": "optional-parameter",
+    "files": [
+      "services/booking.xml"
+    ],
+    "before": "ctx:gateway ctx:parameter \"limit\" .",
+    "after": "ctx:gateway ctx:parameter \"limit\", \"optionalPageToken\" .",
+    "expected": {
+      "booking": [
+        [
+          "Code Drift"
+        ],
+        "HIGH",
+        "RE-PLAN"
+      ],
+      "reporting": [
+        [
+          "Code Drift"
+        ],
+        "MEDIUM",
+        "RE-BRIEF"
+      ]
+    }
+  },
+  {
+    "id": "workflow-dependency",
+    "files": [
+      "airflow/dags/reservations.py"
+    ],
+    "before": "ctx:bookingTask ctx:dependsOn ctx:gateway .",
+    "after": "ctx:bookingTask ctx:dependsOn ctx:dispatch .",
+    "expected": {
+      "booking": [
+        [
+          "Code Drift"
+        ],
+        "HIGH",
+        "RE-PLAN"
+      ],
+      "reporting": [
+        [],
+        "NONE",
+        "CONTINUE"
+      ]
+    }
+  },
+  {
+    "id": "comment-only",
+    "files": [
+      "services/booking.xml"
+    ],
+    "before": "ctx:gateway ctx:signature \"reserve()\" .",
+    "after": "ctx:gateway ctx:signature \"reserve()\" .",
+    "expected": {
+      "booking": [
+        [],
+        "NONE",
+        "CONTINUE"
+      ],
+      "reporting": [
+        [],
+        "NONE",
+        "CONTINUE"
+      ]
+    }
+  }
+]

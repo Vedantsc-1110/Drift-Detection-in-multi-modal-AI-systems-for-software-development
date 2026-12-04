@@ -216,7 +216,7 @@ def _run_all(store_dir):
         path.write_text(graph.serialize(format="turtle"), encoding="utf-8")
         store.load_file(path, graph_uri)
     bridges = discover_bridges(union)
-    insert_bridges(store, bridges)
+    insert_bridges(store, bridges, legacy_candidates=True)
     elapsed = time.perf_counter() - started
     return store, union, bridges, elapsed
 
@@ -243,7 +243,7 @@ def _report(results, score, bridges, elapsed):
     for key, ok in score:
         lines.append("  - %s: %s -> %s" % (key, "PASS" if ok else "FAIL", results[key]))
     found = {(b["p"], _short(str(b["s"])), _short(str(b["o"]))) for b in bridges}
-    lines.append("- Bridge edges: %d/20 verified (metric: 20) — %s"
+    lines.append("- Bridge edges: %d/20 expected fixture candidates matched — %s"
                  % (len(found & EXPECTED_BRIDGES),
                     "PASS" if found == EXPECTED_BRIDGES else "FAIL"))
     if found != EXPECTED_BRIDGES:
@@ -280,7 +280,7 @@ def test_query_accuracy_nine_of_ten(tmp_path):
     assert sum(1 for _, ok in score if ok) >= 9, "failed queries: %s" % failed
 
 
-def test_twenty_bridges_verified(tmp_path):
+def test_twenty_fixture_candidates_match_expected_endpoints(tmp_path):
     _, _, bridges, _, _ = _run_with_report(tmp_path, tmp_path / "store")
     found = {(b["p"], _short(str(b["s"])), _short(str(b["o"]))) for b in bridges}
     assert found == EXPECTED_BRIDGES

@@ -7,9 +7,10 @@
   <meta name="theme-color" content="#151d2b">
   <title>Context Atlas · Evidence workspace</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/assets/dashboard.css?v=2">
+  <link rel="stylesheet" href="/assets/dashboard.css?v=3">
   <script defer src="/vendor/vis-network.min.js"></script>
-  <script defer src="/assets/dashboard.js?v=2"></script>
+  <script defer src="/assets/dashboard.js?v=4"></script>
+  <script defer src="/assets/monitoring.js?v=1"></script>
 </head>
 <body>
 <a class="skip-link" href="#explorer">Skip to graph explorer</a>
@@ -36,8 +37,8 @@
     <a class="brand-mark" href="#overview" aria-label="Context Atlas home" title="Context Atlas"><svg aria-hidden="true"><use href="#icon-graph"/></svg></a>
     <nav class="rail-nav">
       <a class="rail-link" href="#explorer" aria-label="Graph explorer" aria-current="page" title="Graph explorer"><svg aria-hidden="true"><use href="#icon-graph"/></svg><span class="rail-label">Explorer</span></a>
-      <a class="rail-link" href="#overview" aria-label="The problem and solution" title="The problem and solution"><svg aria-hidden="true"><use href="#icon-layers"/></svg><span class="rail-label">Overview</span></a>
-      <a class="rail-link" href="#workflow" aria-label="Implementation workflow" title="Implementation workflow"><svg aria-hidden="true"><use href="#icon-route"/></svg><span class="rail-label">Workflow</span></a>
+      <a class="rail-link" href="#overview" aria-label="Overview" title="Overview"><svg aria-hidden="true"><use href="#icon-layers"/></svg><span class="rail-label">Overview</span></a>
+      <a class="rail-link" href="#monitoring" aria-label="Drift monitoring" title="Drift monitoring"><svg aria-hidden="true"><use href="#icon-route"/></svg><span class="rail-label">Monitoring</span></a>
     </nav>
     <div class="rail-bottom"><a class="rail-link" href="#help" aria-label="Graph explorer guide" title="Graph explorer guide"><svg aria-hidden="true"><use href="#icon-help"/></svg></a></div>
   </aside>
@@ -56,9 +57,15 @@
           <div class="metric"><strong id="inferredCount">—</strong><span>Model-extracted</span></div>
         </div>
       </section>
-      <section class="context-strip" aria-label="Problem and solution">
-        <div class="context-point"><h2>The problem</h2><p>Code changes. Agents keep working with outdated context.</p></div>
-        <div class="context-point solution"><h2>The solution</h2><p>Connect evidence, find stale context, recommend a targeted correction.</p></div>
+      <section class="monitor-overview" aria-label="Monitoring overview">
+        <dl class="monitor-metrics">
+          <div><dt>Total entities</dt><dd id="totalEntities">—</dd></div>
+          <div><dt>Total relationships</dt><dd id="totalRelationships">—</dd></div>
+          <div><dt>Current version</dt><dd id="monitorVersion">—</dd></div>
+          <div><dt>Registered agents</dt><dd id="monitorAgents">—</dd></div>
+          <div><dt>Active drift</dt><dd id="monitorActive">—</dd></div>
+          <div><dt>Latest extraction</dt><dd id="monitorExtraction">—</dd></div>
+        </dl>
       </section>
       <section id="explorer" aria-labelledby="explorer-title">
         <div class="workspace" id="workspace" data-view="graph">
@@ -72,6 +79,7 @@
               <div class="field field-confidence"><label for="confidence">Minimum confidence</label><select id="confidence" name="confidence"><option value="all">Any confidence</option><option value="medium">60% and above</option><option value="high">85% and above</option></select></div>
               <div class="field field-method"><label for="factType">Extraction method</label><select id="factType" name="factType"><option value="both">All methods</option><option value="deterministic">Deterministic</option><option value="probabilistic">Probabilistic</option></select></div>
               <div class="field field-source"><label for="graphFilter">Source graph</label><select id="graphFilter" name="graph"><option value="">All source graphs</option></select></div>
+              <div class="field"><label for="sourceFile">Source file</label><input id="sourceFile" name="source" maxlength="250" type="search" placeholder="File or URI"></div>
             </div></details>
             <button class="primary" id="reload" type="submit">Apply filters</button>
           </form>
@@ -100,10 +108,50 @@
           </div>
           <div class="statusbar"><span id="status" role="status" aria-live="polite" data-state="loading">Loading graph…</span><span id="updated">Local graph store · Read-only exploration</span></div>
         </div>
-        <p class="scope-note" id="dataScope">Reading the data source… This explorer displays stored facts. It does not monitor running agents.</p>
+        <p class="scope-note" id="dataScope">Reading the data source…</p>
       </section>
+      <div id="monitoring" class="monitoring" aria-label="Context drift monitoring">
+        <header class="monitor-heading"><h2>Context drift monitoring</h2><p id="streamStatus" role="status">Connecting to recorded events…</p><button id="monitorRetry" type="button" hidden>Retry monitoring</button></header>
+        <div class="monitor-grid">
+          <section class="monitor-card" aria-labelledby="agentHeading">
+            <h3 id="agentHeading">Agent monitoring</h3>
+            <ul id="agentList" class="monitor-list" aria-label="Registered agents"><li>Loading agents…</li></ul>
+            <div id="agentDetails" class="monitor-detail" aria-live="polite"><p>Select an agent to view its checkpoint and drift history.</p></div>
+          </section>
+          <section class="monitor-card" aria-labelledby="driftHeading">
+            <h3 id="driftHeading">Drift monitoring</h3>
+            <ul id="driftList" class="monitor-list" aria-label="Drift assessments"><li>Loading assessments…</li></ul>
+            <div id="driftDetails" class="monitor-detail" aria-live="polite"><p>Select an assessment to inspect changed facts and impact.</p></div>
+          </section>
+          <section class="monitor-card" aria-labelledby="remediationHeading">
+            <h3 id="remediationHeading">Remediation</h3>
+            <div id="remediationDetails" class="monitor-detail" aria-live="polite"><p>Select an affected agent in an assessment to inspect its recommendation.</p></div>
+          </section>
+          <section class="monitor-card" aria-labelledby="versionsHeading">
+            <h3 id="versionsHeading">Version comparison</h3>
+            <form id="versionForm" class="version-controls">
+              <label>Previous version<select id="versionPrevious"></select></label>
+              <label>New version<select id="versionNew"></select></label>
+              <button type="submit" id="compareVersions" disabled>Compare versions</button>
+              <button type="button" id="viewVersionGraph" disabled>View new version in graph</button>
+            </form>
+            <div id="versionDiff" class="monitor-detail" aria-live="polite"><p>Loading available context versions…</p></div>
+          </section>
+          <section class="monitor-card" aria-labelledby="eventsHeading">
+            <h3 id="eventsHeading">Event timeline</h3>
+            <ul id="eventList" class="monitor-list" aria-label="Recorded events"><li>Loading events…</li></ul>
+            <button id="olderEvents" type="button" hidden>Load older events</button>
+            <div id="eventDetails" class="monitor-detail" aria-live="polite"></div>
+          </section>
+          <section class="monitor-card" aria-labelledby="validationHeading">
+            <h3 id="validationHeading">SHACL validation</h3>
+            <button id="loadValidation" type="button">Load validation results</button>
+            <div id="validationDetails" class="monitor-detail" aria-live="polite"></div>
+          </section>
+        </div>
+      </div>
       <div class="support-grid">
-        <details class="support-panel" id="workflow"><summary>How this fits into context drift detection</summary><div class="support-content"><div class="steps"><article><span class="step-number">01 / Extract</span><h3>Read the sources</h3><p>Parsers extract structural facts. Models propose business meaning with confidence and provenance.</p></article><article><span class="step-number">02 / Connect</span><h3>Build shared context</h3><p>Named graphs connect services, tasks, policies, and contracts. This workspace explores those facts.</p></article><article><span class="step-number">03 / Compare</span><h3>Identify stale context</h3><p>The Python drift module compares supplied graph versions and agent snapshots using controlled examples.</p></article><article><span class="step-number">04 / Recommend</span><h3>Return a correction</h3><p>Recommendations describe continue, refresh, re-brief, re-plan, or rollback. Agent actions are not executed.</p></article></div><p class="inspector-note">This is a research prototype. The graph explorer is implemented; live agent monitoring and automatic remediation are not integrated.</p></div></details>
+        <details class="support-panel" id="workflow"><summary>How this fits into context drift detection</summary><div class="support-content"><div class="steps"><article><span class="step-number">01 / Extract</span><h3>Read the sources</h3><p>Parsers extract structural facts. Models propose business meaning with confidence and provenance.</p></article><article><span class="step-number">02 / Connect</span><h3>Build shared context</h3><p>Named graphs connect services, tasks, policies, and contracts. This workspace explores those facts.</p></article><article><span class="step-number">03 / Compare</span><h3>Identify stale context</h3><p>The monitoring runtime compares published graph versions and agent checkpoints.</p></article><article><span class="step-number">04 / Recommend</span><h3>Return a correction</h3><p>Recommendations include CONTINUE, REFRESH, RE-BRIEF, RE-PLAN, ROLLBACK, and RESTART.</p></article></div><p class="inspector-note">The dashboard reads the local event log. External agent actions remain under operator control.</p></div></details>
         <details class="support-panel" id="help"><summary>What am I looking at? A quick guide</summary><div class="support-content"><h3>Follow the arrows</h3><p>Nodes are extracted services, entities, tasks, or document concepts. Arrows read from subject to object: a task invokes a service, or a policy constrains a service. Drag to pan, use the zoom controls, and select Fit graph to return to the full view.</p><h3>Interpret confidence carefully</h3><p>Deterministic facts come from a parser or fixed rule. Probabilistic facts come from model-assisted extraction. Confidence describes the extraction process; it is not a calibrated guarantee of business truth.</p><h3>Understand filtered results</h3><p>Only relationships with two visible endpoints appear. A source filter also restricts arrows to that source. Cross-source bridges live in a separate graph. Missing evidence is shown as unavailable.</p></div></details>
       </div>
       <footer class="footer"><span>Context Atlas · Local research prototype</span><a href="/docs" target="_blank" rel="noopener">API documentation<svg aria-hidden="true"><use href="#icon-arrow"/></svg></a></footer>

@@ -93,6 +93,12 @@ def scan(root, extensions=DEFAULT_EXTENSIONS, cache_path=None) -> list[Path]:
         rel = path.relative_to(root).as_posix()
         current[rel] = path
 
+    return scan_paths(root, current.values(), cache_path)
+
+
+def scan_paths(root: Path, paths, cache_path: Path) -> list[Path]:
+    """Compare an already selected set of paths with the hash cache."""
+    current = {path.relative_to(root).as_posix(): path for path in paths}
     previous = _load_cache(cache_path)
 
     changed: list[Path] = []

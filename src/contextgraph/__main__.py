@@ -14,7 +14,10 @@ def main(argv=None):
     parser.add_argument("--include-dependencies", action="store_true",
                         help="Also parse explicitly declared dependency artifacts (see scanner.COMPONENT_DEPENDENCIES).")
     args = parser.parse_args(argv)
-    manifest = run(args.root, args.component, args.out, include_dependencies=args.include_dependencies)
+    try:
+        manifest = run(args.root, args.component, args.out, include_dependencies=args.include_dependencies)
+    except ValueError as exc:
+        parser.error(str(exc))
     print("facts: %d unresolved: %d errors: %d" % (sum(manifest["counts"].values()), manifest["unresolved_count"], len(manifest["errors"])))
     return 0
 

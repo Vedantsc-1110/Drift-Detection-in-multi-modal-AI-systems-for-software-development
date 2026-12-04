@@ -1,0 +1,39 @@
+# Run each query independently. Empty rows indicate absent verified links.
+PREFIX ctx: <http://context.example.org/>
+SELECT ?contract ?clause ?category ?start ?end WHERE {
+  GRAPH <urn:cuad> {
+    ?contract a ctx:Contract; ctx:hasClause ?clause .
+    ?clause ctx:clauseType ?category; ctx:charStart ?start; ctx:charEnd ?end .
+  }
+} LIMIT 20
+
+# Verified legal -> code -> workflow path, only if evidenced edges exist.
+PREFIX ctx: <http://context.example.org/>
+SELECT ?contract ?entity ?service ?task WHERE {
+  GRAPH <urn:cuad> { ?contract ctx:hasClause ?clause . }
+  GRAPH <urn:bridges> { ?clause ctx:mentionsEntity ?entity . }
+  GRAPH <urn:ofbiz_structural> { ?service ?relation ?entity . ?service a ctx:Service . }
+  GRAPH <urn:airflow> { ?task ctx:invokesService ?service . }
+}
+
+# Financial -> code -> workflow with an independently verified process link.
+PREFIX ctx: <http://context.example.org/>
+SELECT ?filing ?section ?service ?task WHERE {
+  GRAPH <urn:edgar> { ?filing ctx:hasSection ?section . }
+  GRAPH <urn:bridges> { ?section ctx:mentionsProcess ?service . }
+  GRAPH <urn:ofbiz_structural> { ?service a ctx:Service . }
+  GRAPH <urn:airflow> { ?task ctx:invokesService ?service . }
+}
+
+# All four families, requiring an explicit structural relation between endpoints.
+PREFIX ctx: <http://context.example.org/>
+SELECT ?filing ?contract ?entity ?service ?task WHERE {
+  GRAPH <urn:edgar> { ?filing ctx:hasSection ?section . }
+  GRAPH <urn:cuad> { ?contract ctx:hasClause ?clause . }
+  GRAPH <urn:bridges> {
+    ?section ctx:mentionsProcess ?service .
+    ?clause ctx:mentionsEntity ?entity .
+  }
+  GRAPH <urn:ofbiz_structural> { ?service ?relation ?entity . ?service a ctx:Service . }
+  GRAPH <urn:airflow> { ?task ctx:invokesService ?service . }
+}

@@ -1,71 +1,51 @@
-"""Groq primary LLM client (PART2_PLAN Task 2.1, Algorithm 2).
-
-Llama 3.3 70B via the Groq OpenAI-compatible endpoint (stdlib urllib only).
-Contract extractedBy label: "llama-3.3-70b".
-
-Offline-first design: the HTTP transport is injectable, so unit tests run
-with fakes and never touch the network. Live calls need GROQ_API_KEY.
-"""
+"""Groq chat completion adapter. The transport remains injectable."""
 
 from __future__ import annotations
 
-import json
 import os
-import urllib.request
+
+from .client import JsonModelClient, ProviderError, messages
 
 ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 MODEL_ID = "llama-3.3-70b-versatile"
+DEFAULT_MODEL_ID = "openai/gpt-oss-120b"
 EXTRACTED_BY = "llama-3.3-70b"
 
 
-class GroqError(RuntimeError):
+class GroqError(ProviderError):
     pass
 
 
-class GroqClient:
-    name = "groq:" + MODEL_ID
+class GroqClient(JsonModelClient):
+    provider = "groq"
+    error_type = GroqError
 
-    def __init__(self, model=MODEL_ID, api_key=None, timeout=120, transport=None):
-        self.model = model
-        self.api_key = api_key or os.environ.get("GROQ_API_KEY", "")
-        self.timeout = timeout
-        self.transport = transport or self._live_transport
+    def __init__(self, model=None, api_key=None, timeout=30, transport=None, *, attempts=2, strict_schema=False):
+        super().__init__(timeout=timeout, attempts=attempts, transport=transport)
+        self.model = model or os.environ.get("GROQ_MODEL") or MODEL_ID
+        self.name = f"groq:{self.model}"
+        self.api_key = os.environ.get("GROQ_API_KEY", "") if api_key is None else api_key
+        self.strict_schema = strict_schema
 
-    def complete_json(self, system: str, user: str) -> str:
-        """Return the assistant's raw text (expected JSON). Raises GroqError."""
-        payload = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            "temperature": 0,
-            "response_format": {"type": "json_object"},
-        }
-        try:
-            body = self.transport(payload)
-        except GroqError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - router decides fallback
-            raise GroqError("groq transport failed: %s" % exc) from exc
-        try:
-            return body["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise GroqError("unexpected Groq response shape") from exc
-
-    def _live_transport(self, payload: dict) -> dict:
+    def _live_transport(self, payload):
         if not self.api_key:
             raise GroqError("GROQ_API_KEY is not set")
-        req = urllib.request.Request(
-            ENDPOINT,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.api_key},
-            method="POST",
-        )
+        return self._post(ENDPOINT, payload, {"Authorization": f"Bearer {self.api_key}"})
+
+    def complete(self, system, user, *, schema=None):
+        response_format = {"type": "json_object"}
+        if schema is not None and self.strict_schema:
+            response_format = {"type": "json_schema", "json_schema": {
+                "name": "enterprise_claims", "strict": True, "schema": schema}}
+        body = self._request({
+            "model": self.model, "messages": messages(system, user),
+            "temperature": 0, "response_format": response_format,
+        })
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except GroqError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            raise GroqError("groq HTTP call failed: %s" % exc) from exc
+            choice = body["choices"][0]
+            content = choice["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            raise GroqError("unexpected Groq response shape") from None
+        if choice.get("finish_reason") in {"length", "content_filter"} or choice["message"].get("refusal"):
+            raise GroqError("Groq completion was truncated or filtered")
+        return self._result(body, content)

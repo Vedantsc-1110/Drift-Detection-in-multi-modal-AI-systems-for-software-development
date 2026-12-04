@@ -4,6 +4,7 @@ Order-only behavior is preserved (flag off); --include-dependencies adds the
 datamodel entity model with per-file attribution and resolves in-scope targets.
 """
 import json
+from collections import Counter
 import sys
 from pathlib import Path
 
@@ -163,9 +164,14 @@ def test_order_only_unchanged(tmp_path):
     manifest = run_extract(repo, "order", fx)
     assert manifest["scope"]["include_dependencies"] is False
     facts = [json.loads(x) for x in (fx / "order-facts.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
-    # Order-only scope locks: 4555 legacy facts + 139 view <relation> elements
-    # (previously dropped, now extracted) + 5 resolved relationTo edges.
-    assert len(facts) == 4699
+    # Preserve the archived order-only count and separately lock the controller
+    # declarations and relationships added by the expanded parser.
+    controller = [fact for fact in facts if fact["prov"]["file"].endswith("/controller.xml")]
+    assert len(facts) - len(controller) == 4699
+    assert Counter(fact["kind"] for fact in controller) == {
+        "route": 380, "controller_event": 225, "controller_view": 153,
+        "controller_response": 599, "controller_include": 3, "edge": 1534,
+    }
     assert not [f for f in facts if f["kind"] == "entity"]
     assert manifest["counts"].get("service") == 468
     assert manifest["counts"].get("relation") == 139

@@ -86,7 +86,8 @@ def test_section_5_metadata_on_every_probabilistic_subject(outputs):
     borrowed_markers = set()
     for name, graph in graphs.items():
         assert validate_prob_graph(graph) == [], (name, validate_prob_graph(graph))
-        subjects = {s for s in graph.subjects(rdflib.RDF.type, None) if str(s).startswith(str(CTX))}
+        subjects = {s for s in graph.subjects(rdflib.RDF.type, None)
+                    if str(s).startswith(str(CTX)) and (s, rdflib.RDF.type, rdflib.RDF.Statement) not in graph}
         assert subjects, name
         for subj in subjects:
             conf = list(graph.objects(subj, CTX.confidence))

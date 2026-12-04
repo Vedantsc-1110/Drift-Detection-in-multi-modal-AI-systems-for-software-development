@@ -74,3 +74,49 @@ def _refine_role(text: str, role: str) -> str:
     if role == "organization" and _SYSTEM_HINT.search(text):
         return "system"
     return role
+
+
+def extract_located_entities(text, max_chars=24000):
+    """Run NER on bounded text windows, retaining source character offsets."""
+    start = 0
+    while start < len(text):
+        end = min(start + max_chars, len(text))
+        if end < len(text):
+            boundary = text.rfind(" ", start + max_chars // 2, end)
+            if boundary > start:
+                end = boundary + 1
+        for entity in extract_entities(text[start:end]):
+            yield_entity = {**entity, "start": start + entity["start"], "end": start + entity["end"]}
+            yield yield_entity
+        start = end
+
+
+def write_mentions(graph, holder, entities, generated_at, source):
+    """Store source-local NER candidates with offsets and heuristic confidence."""
+    from rdflib import Literal, URIRef
+    from rdflib.namespace import RDF, RDFS
+
+    from ..assertions import evidence
+    from .corroboration import CTX
+    from .inference import stamp
+
+    kinds = {"organization": CTX.Organization, "person": CTX.Person, "role": CTX.Role,
+             "jurisdiction": CTX.Entity, "system": CTX.System}
+    for entity in entities:
+        kind = kinds.get(entity["role"])
+        if kind is None:
+            continue
+        node = URIRef(f"{holder}/mention/{entity['start']}-{entity['end']}/{entity['role']}")
+        metadata = evidence(CTX.SpacyExtractor, source, generated_at, 0.70, "probabilistic",
+                            f"characters {entity['start']}–{entity['end']}",
+                            charStart=entity["start"], charEnd=entity["end"],
+                            sourceSection=graph.value(holder, CTX.sourceSection))
+        metadata[CTX.extractedBy] = Literal(f"spaCy:{MODEL_NAME}")
+        with graph.witness(metadata):
+            graph.add((node, RDF.type, kind))
+            graph.add((node, RDFS.label, Literal(entity["text"])))
+            graph.add((node, CTX.charStart, Literal(entity["start"])))
+            graph.add((node, CTX.charEnd, Literal(entity["end"])))
+            graph.add((node, CTX.entityRole, Literal(entity["role"])))
+            graph.add((holder, CTX.mentionsNamedEntity, node))
+        stamp(graph, node, "DIRECT", 0.70, f"spaCy:{MODEL_NAME}", generated_at, source, extractor=CTX.SpacyExtractor)

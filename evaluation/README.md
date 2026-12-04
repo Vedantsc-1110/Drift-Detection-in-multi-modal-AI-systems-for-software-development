@@ -16,6 +16,10 @@ Scope: `order` component + explicit dependency
   entities, 10 relations, 5 ECAs). Label: **sampled structural gold-set
   evaluation** (not repository-wide precision/recall).
 
+The historical structural report displays a field named precision that uses the
+same positive-gold denominator as recall. Interpret both historical values as
+sampled recall. The system benchmark computes precision from judged predictions.
+
 ## Run
 
 ```powershell
@@ -47,3 +51,13 @@ Defaults (all overridable):
 - `UNRESOLVED` — reference known but target outside scope.
 
 `INFERRED` does NOT mean uncertain or LLM-generated.
+
+## System benchmark
+
+Run `python evaluate.py system --out outputs/evaluation/offline-system` for the
+held-out extraction, linking, drift, baseline, ablation and latency benchmark.
+See the [protocol](system/README.md) for formulas, ground truth and real-data
+setup.
+
+The [integration report](../FINAL_IMPLEMENTATION_REPORT.md) links the latest
+verified audit measurements and records which external experiments were unavailable.
