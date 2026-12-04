@@ -114,6 +114,9 @@ def test_import_publishes_graph_in_separate_persistent_workspace(imported_app, t
         assert job["sources_processed"] == 4
         prefix = job["workspace"].removesuffix("/command-center")
         assert api.get(prefix + "/command-center").status_code == 200
+        schema = api.get(prefix + "/openapi.json").json()["paths"]
+        assert "post" in schema["/workbench/tracked-agents"]
+        assert "post" in schema["/workbench/check-project-updates"]
         assert api.get(prefix + "/graph/summary").json()["mode"] == "github"
         graph = api.get(prefix + "/graph/nodes").json()
         assert any(edge["label"] == "dependsOn" and edge["from"].endswith("/payment.py")
@@ -162,6 +165,83 @@ def test_import_shows_fetch_failure_without_creating_workspace(imported_app):
         assert api.get("/graph/summary").json()["mode"] == "demo"
 
 
+def test_imported_project_generates_its_own_remediation_after_update(imported_app, tmp_path):
+    app, manager = imported_app
+    remote = tmp_path / "logistics"
+    actor = Actor("Release test", "release@example.test")
+    filename = "Dispatch.java"
+    with Repo.init(remote, mkdir=True) as repo:
+        source = remote / filename
+
+        def commit(result):
+            source.write_text(f"public class Dispatch {{ public {result} dispatch() {{ return null; }} }}",
+                              encoding="utf-8")
+            repo.index.add([filename])
+            repo.index.commit("Update dispatch contract", author=actor, committer=actor)
+
+        commit("DeliveryQuote")
+
+        def fetch(_url, destination):
+            with Repo.clone_from(remote.as_uri(), destination, depth=1):
+                return 1
+
+        def fetch_update(_url, destination):
+            with Repo(destination) as clone:
+                clone.git.fetch("--depth=33", remote.as_uri(), "HEAD")
+
+        manager.fetch = fetch
+        manager.fetch_update = fetch_update
+        with TestClient(app) as api:
+            response = api.post("/workbench/imports", json={"url": "https://github.com/example/logistics"})
+            job = _wait(api, response.json()["id"])
+            assert job["status"] == "ready", job
+            prefix = job["workspace"].removesuffix("/command-center")
+            policy = {"query": """
+                SELECT ?method WHERE {
+                  GRAPH <urn:ground_truth> {
+                    ?method <http://context.example.org/returnType> "DeliveryQuote"
+                  }
+                }
+            """}
+            rows = api.post(prefix + "/sparql", json=policy).json()["rows"]
+            assert len(rows) == 1
+            agent = {"agent_id": "routing-reporter", "name": "Routing reporter", "role": "Track dispatch contract",
+                     "dependency": rows[0]["method"], "baseline": job["version"]}
+            register = prefix + "/workbench/tracked-agents"
+            assert api.post(register, json=agent, headers={"Origin": "https://example.test"}).status_code == 403
+            assert api.post(register, json={**agent, "baseline": "stale"}).status_code == 409
+            assert api.post(register, json={**agent, "dependency": "urn:missing"}).status_code == 400
+            registered = api.post(register, json=agent)
+            assert registered.status_code == 201, registered.text
+            assert registered.json()["checkpoint"]["version"] == job["version"]
+            assert api.post(register, json=agent).status_code == 409
+            assert api.get("/context/agents/routing-reporter").status_code == 404
+
+            commit("RoutingDecision")
+            updates = prefix + "/workbench/check-project-updates"
+            assert api.post(updates, headers={"Origin": "https://example.test"}).status_code == 403
+            workspace = manager.directory / job["id"] / "source"
+            (workspace / "local-notes.md").write_text("Keep these local notes", encoding="utf-8")
+            blocked = api.post(updates)
+            assert blocked.status_code == 409 and "local changes" in blocked.json()["detail"]
+            assert (workspace / "local-notes.md").read_text(encoding="utf-8") == "Keep these local notes"
+            assert api.get(prefix + "/context/overview").json()["version"]["version"] == job["version"]
+            (workspace / "local-notes.md").unlink()
+            refreshed = api.post(updates)
+            assert refreshed.status_code == 200, refreshed.text
+            assert refreshed.json()["version"] != job["version"]
+            history = api.get(prefix + "/context/drift").json()["assessments"]
+            event = history[0]["id"]
+            assert api.get(prefix + "/context/agents/routing-reporter").json()["agent"]["checkpoint"]["version"] == job["version"]
+            patch = api.get(f"{prefix}/context/drift/{event}/agents/routing-reporter/remediation").json()
+            assert patch["action"] == "RE-PLAN", patch
+            for expected in ("routing-reporter", "DeliveryQuote", "RoutingDecision", "Dispatch.java",
+                             job["version"], refreshed.json()["version"]):
+                assert expected in patch["prompt"]
+            assert api.post(updates).json()["duplicate"]
+            assert api.get(prefix + "/context/drift").json()["assessments"] == history
+
+
 @pytest.mark.skipif(os.getenv("RUN_BROWSER_TESTS") != "1", reason="Opt in with RUN_BROWSER_TESTS=1")
 def test_import_form_opens_the_generated_graph(imported_app):
     from playwright.sync_api import expect, sync_playwright
@@ -181,7 +261,23 @@ def test_import_form_opens_the_generated_graph(imported_app):
             assert "/projects/" in page.url and page.url.endswith("#graph")
             expect(page.locator(".graph canvas")).to_be_visible()
             page.get_by_text("Entity directory", exact=True).click()
-            expect(page.get_by_role("button", name="payment.py", exact=True)).to_be_visible()
+            page.get_by_role("button", name="payment.py", exact=True).click()
+            page.get_by_role("link", name="Track as agent dependency").click()
+            expect(page.get_by_label("Dependency entity URI")).to_have_value(
+                "http://context.example.org/CodeModule/payment.py")
+            page.get_by_label("Agent ID", exact=True).fill("payment-reviewer")
+            page.get_by_label("Agent name", exact=True).fill("Payment reviewer")
+            page.get_by_label("Role or task", exact=True).fill("Review payment imports")
+            page.get_by_role("button", name="Register agent and save baseline").click()
+            expect(page.get_by_role("heading", name="Payment reviewer", exact=True)).to_be_visible()
+            expect(page.get_by_role("button", name="Check GitHub for changes")).to_be_visible()
+            page.get_by_role("link", name="View impact analysis").click()
+            expect(page.get_by_role("heading", name="Tracked dependency baseline")).to_be_visible()
+            expect(page.get_by_text("No change assessment has been recorded", exact=False)).to_be_visible()
+            expect(page.get_by_role("link", name="Explore baseline graph")).to_be_visible()
+            page.get_by_role("link", name="Explore baseline graph").click()
+            expect(page.get_by_role("heading", name="Knowledge Graph", exact=True)).to_be_visible()
+            assert "urn%3Aagent%3Apayment-reviewer%3Acheckpoint_1" in page.url
             browser.close()
     finally:
         server.should_exit = True

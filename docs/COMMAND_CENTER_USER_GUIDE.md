@@ -1,504 +1,332 @@
 # Context Atlas Command Center user guide
 
-Open the [Command Center](http://127.0.0.1:8017/command-center) in a browser on the machine running Context Atlas. The main workspace is on port **8017**. The root address `http://127.0.0.1:8017/` opens the same interface.
+[Open Context Atlas](http://127.0.0.1:8017/command-center) on the computer running the server. If the page is closed or the server is off, see [Run or reopen the website](#run-or-reopen-the-website).
 
-Context Atlas helps you answer three questions after code, requirements, or another tracked source changes. What changed? Which agents were working from the earlier information? What evidence supports asking an agent to continue, refresh, or revise its plan?
+Context Atlas shows how files, services, workflows, and AI agents are connected. Say an agent starts working on checkout and a teammate changes the payment service. The agent may still be working from the old service definition. The website helps you see **what changed, which agents it affects, and what each agent should do next**. This is called **context drift**.
 
 ## Contents
 
-1. [Start here](#start-here)
-   - [Import a GitHub project](#import-a-github-project)
-2. [Navigation and shared controls](#navigation-and-shared-controls)
-3. [Overview](#1-overview)
-4. [Source Explorer](#2-source-explorer)
-5. [Extraction Studio](#3-extraction-studio)
-6. [Knowledge Graph](#4-knowledge-graph)
-7. [Evidence inspector](#the-evidence-inspector)
-8. [Agent Monitoring](#5-agent-monitoring)
-9. [Drift Detection](#6-drift-detection)
-10. [Impact Analysis](#7-impact-analysis)
-11. [Remediation Center](#8-remediation-center)
-12. [Event Timeline](#9-event-timeline)
-13. [Evaluation](#10-evaluation)
-14. [Walk through the FinPay demonstration](#walk-through-the-finpay-demonstration)
-15. [Classic Explorer](#classic-explorer)
-16. [Run or reopen the website](#run-or-reopen-the-website)
-17. [Troubleshooting](#troubleshooting)
-18. [Read-only API reference](#read-only-api-reference)
+- [Start here](#start-here)
+- [Import a GitHub project](#import-a-github-project)
+- [Navigation and shared controls](#navigation-and-shared-controls)
+- [Overview](#1-overview)
+- [Source Explorer](#2-source-explorer)
+- [Extraction Studio](#3-extraction-studio)
+- [Knowledge Graph](#4-knowledge-graph)
+- [Evidence inspector](#the-evidence-inspector)
+- [Agent Monitoring](#5-agent-monitoring)
+- [Drift Detection](#6-drift-detection)
+- [Impact Analysis](#7-impact-analysis)
+- [Remediation Center](#8-remediation-center)
+- [Event Timeline](#9-event-timeline)
+- [Evaluation](#10-evaluation)
+- [Walk through the FinPay demonstration](#walk-through-the-finpay-demonstration)
+- [Classic Explorer](#classic-explorer)
+- [Run or reopen the website](#run-or-reopen-the-website)
+- [Troubleshooting](#troubleshooting)
+- [Read-only API reference](#read-only-api-reference)
 
 ## Start here
 
-### Explore a recorded change in five minutes
+- **Want to see how drift works?** Open the [FinPay demo overview](http://127.0.0.1:8017/command-center#overview), then follow the [guided walkthrough](#walk-through-the-finpay-demonstration).
+- **Want a project you can test yourself?** Build the [Bookshop sample](../examples/bookshop/README.md) and follow its feature checklist. It includes code, workflows, documents, two versions, and a patch you can execute locally.
+- **Want to see your own project?** Open [Import project](http://127.0.0.1:8017/command-center#import) and paste a public GitHub repository link.
+- **Want to explore a real graph before importing?** Open the [saved Codeflix graph](http://127.0.0.1:8017/projects/f6cc3bad4fc9428bb15b0c551fdc4749/command-center#graph) if it is available on this computer. Choose `client/src/App.tsx` under **Focus on related neighbors** and select **Focus neighborhood**.
 
-1. Open **Overview** and check the workspace badge. The supplied versioned demo is labeled **Git demonstration**.
-2. Open **Drift Detection** and select the newest assessment.
-3. Select **B · Affected** in the assessment. Read the category, the agent's checkpoint version, and the **Before and after** evidence.
-4. Select **Follow dependencies**. In **Impact Analysis**, choose a **Dependency path** and select a finding row or an arrow.
-5. Select **Review remediation**. Read the action and **Decision evidence**, then check **Delivery**, **Acknowledgment**, and **Execution** separately.
-6. Open **Source Explorer**, search for `Payment.java`, and select the matching row. Read the working-copy preview alongside the historical evidence from the selected assessment.
-7. Open **Event Timeline** and inspect events such as **Version published**, **Assessment**, **Patch generated**, and **Patch delivery**.
+### Read the workspace badge
 
-[Open the recorded FinPay assessment](http://127.0.0.1:8017/command-center#drift?event=22&agent=B). The event number is specific to the supplied running workspace. For a different run, select an assessment from the list.
+The badge at the top tells you which data you are looking at.
 
-### Import a GitHub project
+| Badge | What it means |
+| --- | --- |
+| **Git demonstration** | A sample project with recorded Git changes. The supplied FinPay demo has two versions and three observer profiles. The observers let you see the system's decisions and patch records. |
+| **Fixture demo** | Sample graph data for trying the graph controls. It has no agent history. |
+| **Local graph** | Graph files loaded from this computer. You can browse their contents. Agent history requires a workspace that has recorded it. |
+| **GitHub workspace** | A graph built from a public GitHub repository. Each import has its own saved version. Agent profiles require separate setup. |
+| **Recorded workspace** | A saved project with a version history and an event journal. The website shows whatever that project has recorded. |
+| **Connecting** or **Store unavailable** | The site is loading or cannot reach the store. Try **Refresh workspace**. |
+| **Offline evidence** | The Evaluation section displays results from earlier tests and experiments. |
 
-1. Open **Import project** in the sidebar or select **Import GitHub repo** on Overview.
-2. Paste a public repository URL such as `https://github.com/owner/repository` into **Public GitHub repository URL**.
-3. Select **Generate knowledge graph**. The status shows when the job is queued, fetching the default branch, extracting and validating the graph, or ready.
-4. When the graph is ready, the browser opens **Knowledge Graph** for the imported project. Look for the **GitHub workspace** badge. Open **Source Explorer** to inspect indexed files or **Extraction Studio** to see saved facts.
-5. Use **Recent imports** to reopen a completed graph or check a running import. An import failure reports its reason without replacing another workspace.
+### Terms used on the website
 
-The importer reads the latest commit on the public repository's default branch using a shallow clone. The published context has that commit as its baseline. For newer changes, submit the repository again to create another workspace. The import indexes regular tracked files and adds deeper facts and relationships for supported formats. The import itself does not run builds, install dependencies, start agents, or call a model.
+| Term | Plain meaning |
+| --- | --- |
+| **Entity** or **node** | A thing in the graph, such as a file, service, task, or agent. |
+| **Relationship** or **edge** | An arrow connecting two things. For example, checkout **depends on** the payment service. |
+| **RDF statement** or **triple** | One fact written as a thing, a property or relationship, and a value or target. |
+| **Named graph** or **partition** | A labeled group of facts. A group might contain workflow facts, one published version, or an agent checkpoint. |
+| **Context version** | A saved snapshot of what the project knows at a point in time. |
+| **Agent checkpoint** | A saved record of the information an agent had available while working. |
+| **Assessment** | A check of whether changes in the published project affect an agent. |
+| **Provenance** or **statement witness** | The evidence behind a fact, such as the file, line, page, or tool that found it. |
+| **Context patch** | A record of the update an affected agent needs, with links to the old and new versions. |
+| **SHACL** | Rules that check whether stored graph data has the expected structure and required fields. |
 
-JavaScript and TypeScript links come from literal relative imports, re-exports, and require calls that resolve to tracked files. External packages, configured aliases, and computed paths are outside this resolution. Re-import a repository to add these links to a graph generated before this support was available.
+## Import a GitHub project
 
-Arrow names can show the imported symbols or the action recorded at the source line, such as `imports DashboardHome`, `loads styles App.css`, or `re-exports mode`. Click an arrow to read its canonical predicate and every recorded statement witness. Re-import older workspaces to record the more specific labels.
+1. Choose **Import project** in the sidebar or **Import GitHub repo** on Overview.
+2. Paste the public repository's main URL into **Public GitHub repository URL**. Use the form `https://github.com/owner/repository`.
+3. Select **Generate knowledge graph**. The page shows when the job is waiting, downloading files, building the graph, or ready.
+4. The site opens **Knowledge Graph** when the import finishes. Look for the **GitHub workspace** badge. Open **Source Explorer** to view the files behind the nodes and arrows.
+5. Use **Recent imports** to reopen a saved graph or check a running job. A failed import shows an error and leaves earlier workspaces available.
 
-The server must be able to reach GitHub. Paste the repository homepage URL without a branch path, access token, or query string. The defaults are 5,000 entries, 120 MiB total regular files, and 8 MiB per regular file. **Import project** shows the active limits and a rejected import reports which limits were exceeded. A greenfield repository needs a first pushed commit with tracked files. For a local project without a GitHub remote, use the local Git setup. [Local repository setup](drift-orchestration.md)
+The importer reads the latest commit from the repository's default branch. It creates a node for each regular tracked file and adds relationships where its source readers can verify them. It can, for example, link JavaScript or TypeScript files through local imports, re-exports, and `require()` calls. Arrow names can say **imports DashboardHome** or **loads styles App.css**. A file can appear with no arrows if the importer could not resolve any connections. External packages, aliases, and computed import paths are outside the current JavaScript and TypeScript lookup.
 
-To increase a limit, restart the server with `--import-max-files`, `--import-max-total-mib`, or `--import-max-file-mib` and submit the repository again. For example, this starts an import-only landing workspace with room for a larger Git tree. Use the same project import directory to keep access to existing imports.
+Import reads the files without running the repository, installing its packages, starting agents, or calling a model. To make a separate workspace from a newer commit, submit the repository URL again. To keep the existing workspace's versions, agents, and assessments, follow the steps below.
+
+### Track an agent and check for drift in an imported project
+
+1. Open the imported project's **Knowledge Graph**. Select an entity the agent relies on, such as a Java method, a service, or a workflow. In its inspector, choose **Track as agent dependency**.
+2. In **Agent Monitoring**, enter a unique **Agent ID**, a recognizable **Agent name**, and a **Role or task**. Confirm the selected dependency URI and choose **Register agent and save baseline**. Do this when the selected graph version represents the context the external agent is working from. The resulting checkpoint tracks the declared entity and its graph dependencies. It is marked partial because the application has no direct view of the external session.
+3. After the default branch changes, return to **Agent Monitoring** and select **Check GitHub for changes**. The server fetches the public branch, processes available new commits against this workspace's history, and compares the resulting graph with saved agent checkpoints.
+4. Choose **Review remediation** and select the assessment and agent. When the assessment records a **RE-BRIEF** or **RE-PLAN** patch, review and copy the suggested prompt.
+
+The update check fetches 33 levels of Git history at a time. If the current baseline is outside the fetched first-parent history, such as after a force-push or a long gap, the app asks you to import the latest commit as a new workspace. An unchanged commit produces no duplicate assessment. A file-only inventory may show that a file exists without enough extracted facts to establish meaningful drift. A Turtle-only graph can be browsed immediately, while a drift prompt requires an agent checkpoint and a later assessment that records a patch.
+
+### Private, local, and new projects
+
+Use a public GitHub URL without a branch path, query string, or token. The server needs network access to GitHub. A new public project needs its first pushed commit. For a project on your computer, including a private repository you already have access to, use a local Git checkout and the [local repository setup](drift-orchestration.md).
+
+### If the repository is too large
+
+The import page shows the current limits. The defaults are **5,000 entries**, **120 MiB total**, and **8 MiB per file**. The error tells you which limits the repository hit. To raise them, restart the server with the relevant flags and submit the link again. This example starts an empty landing workspace and keeps access to the default saved-import directory.
 
 ```powershell
 python serve_contract_api.py --empty --port 8017 --import-max-files 12000 --import-max-total-mib 550 --import-max-file-mib 100
 ```
 
-If the excess size comes from a tracked virtual environment or generated build output, remove those entries from the branch you intend to import and add appropriate ignore rules. The importer reads the files tracked in the remote commit. Updating ignore rules alone does not remove files already tracked.
-
-### Vocabulary you will see
-
-| Term | What it means |
-| --- | --- |
-| Source artifact | A file or document used as evidence. Examples include Java code, an XML service definition, a workflow, a policy, or a contract. |
-| Graph entity or node | A thing the system identified, such as an agent, service, task, class, document, or business concept. |
-| Relationship or edge | A stored directional link between two entities. For example, a task can depend on a service. |
-| RDF statement or triple | A record with a subject, predicate, and object. It reads as thing, relationship or property, then target or value. For example, `checkout dependsOn processPayment`. An object can also be a value such as text, a number, or a timestamp. |
-| Named graph or partition | A labeled collection of statements. It groups records by source, publication, or checkpoint. |
-| Context version | A published snapshot of shared project information. A Git-backed version commonly begins with `git-`. |
-| Agent checkpoint | A saved record of the context one agent could use at a particular point in time. Two agents can have different checkpoints for the same published version. |
-| Context drift | A relevant mismatch between what an agent was using and what the project currently records. An unrelated change may leave the agent unaffected. |
-| Assessment | A recorded comparison of agent checkpoints against a published version. It includes an outcome for each evaluated agent. |
-| Provenance | Information about the source, extractor, and location behind a stored fact. |
-| Statement witness | Evidence attached to one particular statement. A witness can cite a source file, page, line, model, or timestamp. |
-| Context patch | A version-linked record that describes the proposed context update and reasoning for one agent. |
-| SHACL | A set of rules that checks the shape and required fields of RDF data. A shape check and a review of business correctness answer different questions. |
-
-### Choose the right workspace
-
-Read the badge at the top of the site before interpreting the numbers.
-
-| Badge | What you can inspect |
-| --- | --- |
-| **Git demonstration** | A versioned demonstration store containing records produced by a controlled Git workflow. The supplied FinPay run has three observer profiles, two published versions, and an audit journal. |
-| **Fixture demo** | Curated RDF sample data for browsing the graph. Agent registration, assessments, patches, and event history are unavailable in this mode. |
-| **Local graph** | Extracted graphs opened from local Turtle files. Source and graph views work for the loaded partitions. Agent and version history require a versioned store. |
-| **Recorded workspace** | A connected context registry and event journal. The available activity depends on what that workspace has recorded. |
-| **GitHub workspace** | The published structural graph for a public repository import. It starts with its own version and event journal. Agent profiles require separate registration. |
-| **Connecting** or **Store unavailable** | The browser is loading data or could not reach the store. Use **Refresh workspace** and check the address if the state persists. |
-| **Offline evidence** in Evaluation | Published test and benchmark artifacts bundled with the project. The other views read data from your current workspace. |
-
-Green highlights some healthy or completed states. Amber flags caution, a demonstration, or an affected or deferred result. Red highlights severe conditions or errors. The text label gives the precise meaning. Graph colors group entity types and have their own legend.
+If a committed virtual environment or build folder is causing the problem, remove it from the branch before importing. Adding it to `.gitignore` helps prevent future commits of that folder. Git keeps files that are already tracked until you remove them from tracking.
 
 ## Navigation and shared controls
 
-- **Context Atlas** in the upper-left corner opens **Overview**.
-- **Toggle navigation** collapses or expands the sidebar on desktop. On a small screen, it opens the navigation panel. After choosing a destination on a phone, the panel closes so you can read the page.
-- The top breadcrumb shows your current section.
-- **Refresh workspace** reloads data for the active view. It reads existing records. Running extraction, registering an agent, or creating an assessment happens through the configured backend workflow.
-- Browser **Back** and **Forward** return to previous section links. Several views keep submitted filters or selections in the address after `#`, which lets you bookmark a filtered view or direct assessment link. Some temporary choices, such as graph zoom, are session interactions.
-- Clickable rows open a linked view or an evidence inspector. Read the selected row's subtitle for the source path, version, outcome, or event time.
-- Use **Tab** to reach navigation, buttons, search fields, and expandable sections. Use **Enter** to activate links, **Enter** or **Space** for buttons, and **Esc** or the **Close inspector** button to close the evidence dialog. Open **Entity directory** for a keyboard- and touch-friendly alternative to selecting points on the canvas.
-- A connected registry provides an event feed. **Overview** and **Event Timeline** can refresh when an event arrives and the evidence inspector is closed. Use **Refresh workspace** to reload the view you are currently inspecting.
-- An em dash indicates a value was unavailable for that record or view. A displayed zero is a count or score. Read the workspace badge and selected graph before interpreting either.
+- Click **Context Atlas** to return to Overview. The name at the top of the page shows your current section.
+- **Toggle navigation** collapses the sidebar on desktop and opens it on phones. On a phone, selecting a page closes the menu.
+- **Refresh workspace** reloads the current view. It shows what the server has already recorded.
+- Use browser **Back** and **Forward** to revisit pages. Many filters and selections appear after `#` in the address and can be bookmarked. Camera positions are temporary.
+- Use **Tab** to reach controls and **Enter** or **Space** to activate buttons. Press **Esc** or choose **Close inspector** to close the evidence panel. The **Entity directory** gives you a keyboard-friendly way to select nodes.
+- When a live event feed is connected, **Overview** and **Event Timeline** can update as new events arrive. Use **Refresh workspace** to reload other views.
+- A dash means the website lacks a value for that item. A zero is a recorded count or score. Read the status text alongside its color.
 
 ## 1. Overview
 
 [Open Overview](http://127.0.0.1:8017/command-center#overview).
 
-### Summary cards
+| Card | What to look for |
+| --- | --- |
+| **Context version** | The current published snapshot of the project. **Unversioned** means there is no published snapshot for the loaded graph. |
+| **Graph entities** | How many things are stored in the selected scope. The small preview shows only a sample. |
+| **Registered agents** | How many profiles the workspace knows about. Check their events or execution records to see what they have done. |
+| **Affected agents** | How many agents were flagged for the current version and their current checkpoints. An earlier assessment can still show historical impact. |
 
-| Card | How to read it | Where it leads |
-| --- | --- | --- |
-| **Context version** | The currently published shared graph version. A short Git-based identifier fits the card. **Unversioned** means the graph has no published version attached. | **Drift Detection** |
-| **Graph entities** | Count of identified objects in the current graph scope. The count can exceed the number drawn in the preview. | **Knowledge Graph** |
-| **Registered agents** | Count of profiles recorded in the workspace. This number describes registration. Check recorded events or execution receipts for agent activity. | **Agent Monitoring** |
-| **Affected agents** | Number flagged **Affected** whose current checkpoint matches the recorded assessment for the current version. A recent historical assessment can remain visible after this count changes. | **Impact Analysis** |
+Open **Connected context** to explore the small graph or choose **Open graph** for all controls. In **Latest assessment**, select an agent's row to open its action and evidence. **Recent activity** links to saved events. **Agent status** links to agent profiles and checkpoints. **Context and extraction** shows stored relationship counts, graph groups, the latest recorded extraction or publication event, and recent versions. Select a version to open that exact saved graph.
 
-### Panels and what they open
-
-- **Connected context** shows a compact graph preview. Select a node for entity evidence or an arrow for relationship evidence. **Open graph** and **Inspect knowledge graph** open the full graph controls. The counts next to the preview describe that preview.
-- **Latest assessment** lists the most relevant recent recorded assessment and each agent's recommended action. Select an agent row to open **Remediation Center** with the same assessment and agent. **Drift history** opens the full assessment list.
-- **Recent activity** shows up to four recent journal entries. Select a row to inspect its record. With graph-only data, this panel can list loaded graph partitions in place of journal activity. **Timeline** opens the event history.
-- **Agent status** previews up to four registered profiles. Rows identify an affected agent, show its checkpoint version, or indicate that no checkpoint exists. **View agents** opens the full panel.
-- **Context and extraction** shows the relationship count, number of available named graphs, the latest recorded extraction or publication-related event, and up to three version links. **Inspect latest extraction event** opens the corresponding record. Select a version row to open that exact historical graph.
-
-If an extraction or validation attempt failed, check its event and compare its commit with the version shown on **Overview**. A candidate can fail while an earlier version remains published.
+A new attempt can fail while an earlier graph stays current. Open the event to see which Git commit or version it refers to.
 
 ## 2. Source Explorer
 
 [Open Source Explorer](http://127.0.0.1:8017/command-center#sources).
 
-### Find and open a source
+1. In **Find a source**, enter part of the file name, path, extension, or source URL. Try `Payment.java` or `services.xml` in the FinPay workspace.
+2. Choose a **Context graph** to search current files, one named group, or a historical version.
+3. Select **Find sources**, then choose a row under **Indexed artifacts**. Read the full path when two files share a name.
+4. Use **Next** and **Previous** to move through results. The page lists up to 40 sources at a time.
+5. Select an item under **Linked entities** to see what the file contributed to the graph. The source panel displays up to 40 linked records.
 
-1. Type a file name, path fragment, extension, or source URL into **Find a source**. Try `Payment.java`, `services.xml`, or `.yaml` in an appropriate workspace. The search matches text within the recorded source reference.
-2. Choose a **Context graph**. Use **Current context** for the current scope, a named source graph to restrict the search, or a version to look back in time.
-3. Select **Find sources**. Leaving the search field empty lists indexed sources in the selected graph.
-4. Select a row under **Indexed artifacts**. Each row shows the file or artifact name, its inferred source kind, and the full recorded path or URL. If several files share a name, use the path to distinguish them.
-5. Use **Next** and **Previous** when available. The site requests 40 source records per page.
+The right panel can show three kinds of content.
 
-The source list comes from references in the selected graph. To see a locally stored file in this list, first load the extracted graph that records it.
+- **Working-copy preview** shows up to 48,000 bytes of a supported text file currently on disk. It requires a matching file under the server's configured `--source-root`.
+- **Recorded excerpt** shows up to 4,000 characters of text saved in the graph, if available.
+- **Download local document** appears for a registered PDF or DOCX available under the configured source root. Open the download in a document viewer.
 
-### Read the source evidence panel
-
-| Display | What it contains |
-| --- | --- |
-| **Source reference** | The original recorded file identifier or URL. A `file:///` identifier can represent a path relative to the configured source root. |
-| **Working-copy preview** | Up to 48,000 bytes of compatible local text when the server has a matching file under its configured source root. It shows the current file on disk. Use recorded versions, hashes, and witnesses to investigate what the earlier extraction saw. |
-| **Recorded excerpt** | Text stored in the graph by a source reader, when available. The preview is limited to 4,000 characters. It can be the primary evidence available for externally sourced material. |
-| **Download local document** | Appears for an indexed PDF or DOCX available under the configured source root. Open the download in your document viewer. |
-| **Linked entities** | Up to 40 records associated with the source in this graph. Select an entity to open its inspector and follow its statement witnesses. |
-
-Possible entries include Java and Groovy files, XML definitions, Airflow Python files, CI/CD YAML, Markdown, PDF and DOCX documents, contract records, and filing references. A source kind is a display label inferred from its recorded path or URL. Use its actual evidence to confirm which extractor processed it.
-
-A working-copy preview requires `--source-root`, a compatible registered file, and a path that resolves inside that directory. Supported text extensions include `.java`, `.groovy`, `.xml`, `.py`, `.yaml`, `.yml`, `.md`, `.txt`, `.gradle`, `.ftl`, `.json`, and `.adoc`. PDF and DOCX files use the document download. For external records, inspect stored excerpts, locations, and identifiers when they are available. The website uses saved evidence when you open a remote source reference.
+Code, XML, Airflow, workflow YAML, Markdown, public contract records, and filing references can appear when their data is loaded. The list describes sources found in the graph. It does not browse your entire computer. A current file may differ from a historical version. For historical evidence, use the saved statement and its source hash.
 
 ## 3. Extraction Studio
 
 [Open Extraction Studio](http://127.0.0.1:8017/command-center#extraction).
 
-### Understand the two extraction methods
+**Structural · deterministic** means the system read explicit definitions from code or configuration. **Semantic · model-assisted** means a model helped identify something described in text, such as a policy or a business rule. Choose **Browse structural entities** or **Browse semantic entities** to try either view.
 
-- **Structural · deterministic** reads explicit definitions through parsers and fixed rules. Examples include declared services, XML definitions, source types, and workflow dependencies.
-- **Semantic · model-assisted** represents business meaning inferred from source text or code summaries. Examples include candidate rules, concepts, and semantic relationships. Use recorded evidence and support status to understand how a claim was handled.
-
-Use **Browse structural entities** or **Browse semantic entities** as a shortcut. They open a prefiltered view. If a structural-only workspace returns no results for semantic entities, return to **Both methods** or choose a partition that contains semantic data.
-
-### Filter the results
-
-| Control | How to use it |
+| Control | What it does |
 | --- | --- |
-| **Search** | Enter part of an entity label. Try a service name, policy title, or concept. |
-| **Method** | Choose **Both methods**, **Structural · deterministic**, or **Semantic · model-assisted**. Both methods is the broadest view and can include entities with no recorded method tag. |
-| **Minimum confidence** | Choose **Any confidence**, **60% or higher**, or **85% or higher**. Applying a threshold excludes entities with missing scores and entities below that threshold. |
-| **Context graph** | Restrict the results to the current scope, a named partition, or a historical graph. |
-| **Apply filters** | Submit and load the result. Clear the search and choose the broadest filter options to start over. |
+| **Search** | Finds part of an entity name. |
+| **Method** | Shows both methods, structural results, or model-assisted results. **Both methods** can also include records without a method label. |
+| **Minimum confidence** | Shows all scores or limits results to 60% or 85% and above. A minimum excludes records with no score. |
+| **Context graph** | Chooses the current graph, a source group, or a saved version. |
+| **Apply filters** | Runs the search with those settings. |
 
-### Inspect the results
+Select an entity in **Extracted entities** or an arrow in **Visible relationships** to see its evidence. The relationship list shows up to 25 arrows with both endpoints in the result. Under **Named graph partitions**, click a group to narrow the view. Its statement count includes stored evidence and other metadata.
 
-- **Extracted entities** lists Entity, Type, Method, and Confidence. Select the entity button to open the inspector. Confidence is the score stored for that entity or assertion. Read it with the evidence and the extraction method.
-- **Visible relationships** shows up to the first 25 returned arrows. Both entities at the ends of a relationship must be in the current result. Select a relationship to inspect its own statement witnesses.
-- **Named graph partitions** lists the available graphs and their stored RDF statement counts. Select a partition to filter the studio. Statement counts include evidence and metadata and can be larger than the visible entity count.
-- A **bounded result** means the store has more rows than the view can display. Narrow by graph, type of extraction, confidence, or a more specific label.
-
-A candidate semantic relationship can be retained in backend evidence without becoming an asserted, visible graph relationship. Follow the witness and its **Support type** or **Bridge status** where available. The studio browses saved extraction output. Use the existing extraction commands to populate it. [Extraction and dataset preparation](../README.md#prepare-datasets-and-build-context).
+A confidence score expresses the recorded extraction estimate. Read it with the underlying source before trusting the claim. Some suggested relationships stay in the evidence as candidates, so they do not appear as confirmed graph links. The studio displays saved extraction results. [Prepare and extract data](../README.md#prepare-datasets-and-build-context).
 
 ## 4. Knowledge Graph
 
 [Open Knowledge Graph](http://127.0.0.1:8017/command-center#graph).
 
-Read an arrow from **From** to **To**. For example, `checkout → dependsOn → processPayment` describes checkout's dependency on the service. Select the arrow for the exact predicate, target, and partition.
+A dot represents an entity. Read an arrow from its starting entity to its target. For example, `App.tsx → loads styles App.css → App.css` tells you what one file gets from the other. Blue marks code and data, green marks workflows, purple marks documents and business concepts, and amber marks agents.
 
-### Move around the canvas
-
-| Control or gesture | What it does |
+| Control | What it does |
 | --- | --- |
-| Drag empty canvas space | Pan the graph without moving individual entities. |
-| Drag a node | Reposition it in the current drawing. This is a visual interaction. |
-| **Zoom in** and **Zoom out** | Adjust the camera scale. You can use the canvas zoom gesture supported by your browser and device as well. |
-| **Fit graph** | Reframe the entities currently displayed. Use it after panning or zooming. |
-| **Relationship labels** | Show or hide arrow names. Labels start on. Hover an arrow to read the full source, relationship, and target, or select it to open the evidence inspector. |
-| **Show isolated nodes** | Show entities with no visible links. The canvas starts with connected entities when relationships exist. All matching entities remain in the directory, and the graph summary shows how many isolated entities are hidden. |
-| **Focus on related neighbors** and **Focus neighborhood** | Pick a node from the selector and show its nearby recorded connections. In a broad view, the server looks up directly connected incoming and outgoing edges in the selected graph. With search, method, confidence, or source filters active, focus uses the result already in view. |
-| **Reset focus** | Restore the result of the current filters from before neighborhood focus. To clear filters, adjust the form and apply it again. |
-| **Entity directory** | Expand the accessible table of entities in the current view. Select a named entity to open its inspector. Use this when the canvas is dense, when the labels are small, or when navigating by keyboard. |
+| **Search**, **Graph**, **Method**, **Confidence**, and **Source** | Narrow the graph by name, saved graph, extraction type, score, or file location. Select **Apply filters** to see the result. |
+| Drag the background or a node | Move around the canvas or reposition a dot temporarily. |
+| **Zoom in**, **Zoom out**, and **Fit graph** | Move closer, move farther away, or bring the current selection back into view. |
+| **Relationship labels** | Show or hide arrow names. Names appear by default. Hover an arrow to see both endpoints and the full label. Click it for evidence. |
+| **Show isolated nodes** | Show or hide dots with no visible arrows. By default, the canvas hides these when links exist. The **Entity directory** still lists them. |
+| **Focus on related neighbors** and **Focus neighborhood** | Pick one entity and see its nearby connections. If filters are active, it focuses within the filtered result. |
+| **Reset focus** | Return to the previous full result for the current filters. |
+| **Entity directory** | Open the list of entities and select one without clicking the canvas. |
 
-Blue groups code and data, green groups workflows, purple groups business and documents, and amber groups agents. A dashed node outline can indicate a model-extracted entity. Use the inspector for the entity's recorded type, extraction method, and provenance.
-
-### Filter the graph
-
-1. Enter all or part of an entity name in **Search**.
-2. In **Graph**, choose **Current context**, a named source partition, or a published version. Checkpoint graphs open from **Agent Monitoring**.
-3. Set **Method** and **Confidence** if needed. The choices follow the same rules as Extraction Studio.
-4. Enter a path fragment or source URL in **Source** to find entities with matching provenance or definitions. For example, enter `Payment.java`.
-5. Select **Apply filters** and read the counts below the canvas. Select individual nodes or arrows for evidence.
-
-Selecting **Current context** uses the published combined graph when a version is present. With loaded graph-only data, it browses the available canonical source partitions. A historical graph is a narrower selection. The **Sources**, **Extraction**, and **Graph** pages may offer partitions such as **OFBiz structure**, **OFBiz semantics**, **Airflow workflows**, **CI/CD**, **Enterprise documents**, **CUAD contracts**, **SEC filings**, and **Cross-source links**, depending on the loaded data.
-
-The general graph query is capped at 300 node rows and 1,200 relationship rows. One entity may occupy more than one node row when it belongs to multiple graphs or types, so the displayed entity count can be lower. An unfiltered neighborhood lookup considers up to 60 connected relationship rows. A **Bounded view** message identifies truncation. Narrow a large graph or use a focused neighborhood when a particular relationship is hard to find.
+The layout spaces nodes into columns and separates connected groups. A large result can show **Bounded view** because the main query returns up to 300 node rows and 1,200 relationship rows. One entity can appear in multiple source rows, so you may see fewer than 300 dots. An unfiltered neighborhood looks at up to 60 relationship rows. Use the source or name filters to narrow large results.
 
 ## The evidence inspector
 
-The same right-side dialog opens from source-linked entities, extracted entities, graph nodes and arrows, checkpoint rows, drift findings, and event rows. The contents change based on what you selected.
+Click a node, arrow, source link, checkpoint, finding, or event to see details in the panel on the right.
 
-### For an entity
+- **Node.** See what kind of thing it is, where it came from, how it was found, and its confidence when recorded. Use **Find in graph** to see its neighbors or **Open source** to see the file. Select a **Statement witness** for the evidence behind one specific fact.
+- **Arrow.** Read **From**, **To**, and **Relationship**. The title can show what the files share, while **Relationship** shows the underlying machine-readable predicate. **Inspect source entity** and **Inspect target entity** open either endpoint.
+- **Witness.** Read the file or page, line or section, extractor or model, time, confidence, and source hash when available. **Support type** describes how direct the evidence is. **Bridge status** describes the status of a link between different sources.
+- **Checkpoint, finding, or event.** See the recorded details and expand the raw entry for more information. Assessment events link back to **Drift Detection**.
 
-- **Entity type** identifies the kind of thing in the graph.
-- **Extraction method** describes where the entity came from when that metadata was captured.
-- **Recorded confidence** gives the stored numerical score. **Unrecorded** means the source graph has no score for that field.
-- **Source**, **Source location**, and **Graph** identify the selected scope and the available citation.
-- **Find in graph** opens the entity's neighborhood in Knowledge Graph. **Open source** opens Source Explorer when a source reference exists.
-- **Statement witnesses** lists assertions about the entity. Choose one for the metadata that supports that precise assertion.
-
-### For a relationship
-
-- **From**, **To**, **Relationship**, and **Graph** show what was recorded and where.
-- **Inspect source entity** and **Inspect target entity** open the two ends. Here, “source entity” means the start of the arrow. The source file or document is listed in the witness.
-- Choose a statement witness to read its location and extraction metadata. A missing witness means the selected graph did not return statement-level evidence for that exact arrow.
-- In Impact Analysis, an arrow can also show the traversal direction recorded for the selected finding. See [how to read paths](#7-impact-analysis).
-
-### For a statement witness
-
-| Field | How to interpret it |
-| --- | --- |
-| **Object** | The entity or value recorded by the statement. |
-| **Support type** | How the extractor categorized the available support. The canonical semantic path uses labels such as **DIRECT**, **INDIRECT**, **SYNTHETIC**, and **UNRESOLVED**. Review the cited source before relying on a claim. |
-| **Bridge status** | The recorded status of a cross-source relationship, when one exists. |
-| **Confidence** and **Original confidence** | The stored final and initial scores when available. They can differ after evidence checks or corroboration. |
-| **Extraction method**, **Model**, and **Extractor** | The process, model identifier, or activity recorded for this statement. Parser results may have no model field. |
-| **Source**, **Location**, **Page**, and **Line** | Where to look for the evidence. Location can also show a recorded section or XML path. |
-| **Timestamp** | When the evidence activity was recorded. |
-| **Source hash** | The source fingerprint at extraction time, if captured. Compare it with the file revision you are inspecting. |
-| **Partition** | The graph storing the witness. Keep this scope when investigating a historical claim. |
-
-**Open source** uses the partition associated with the witness. An evidence dialog can open another inspector in the same panel. Use **Close inspector** or **Esc** to return to the page. [Semantic support and corroboration details](PROBABILISTIC_EXTRACTION_REPORT.md).
+A source hash is a fingerprint of the file at the time it was read. It helps you tell whether your current file is the same revision. A missing witness means the selected graph did not return detailed evidence for the fact. [How model-assisted facts are checked](PROBABILISTIC_EXTRACTION_REPORT.md).
 
 ## 5. Agent Monitoring
 
 [Open Agent Monitoring](http://127.0.0.1:8017/command-center#agents).
 
-1. Select a profile under **Registered agents**. The site opens the first available profile when you arrive without a selection.
-2. Read the **Agent context** panel for its ID, role, project, assigned task, pinned version, and checkpoint coverage.
-3. Use the dependency, assumption, constraint, entity, service, document, and specification entries to understand the agent's declared scope. Recognized graph identifiers appear as clickable evidence references. Some references can be absent from the selected checkpoint's graph.
-4. Select a row under **Checkpoints** to see its version, captured time, statement count, and covered and missing resource counts.
-5. Expand **First 25 stored facts** to read the raw record. Select **Browse checkpoint graph** to load that checkpoint into Knowledge Graph.
-6. Select an **Assessment history** row to open the assessment for the same agent in Drift Detection.
+1. Pick an agent under **Registered agents**.
+2. Read its role, assigned task, pinned version, and known dependencies.
+3. Open any linked assumptions, constraints, services, documents, or specifications to see their evidence. The amount of detail depends on what the agent recorded.
+4. Under **Checkpoints**, select a saved entry. Check when it was taken, how many facts were stored, and what known resources were covered or missing. Expand **First 25 stored facts** or select **Browse checkpoint graph**.
+5. Under **Assessment history**, select a result to see what changed for that agent.
 
-### Read checkpoint status
-
-| Status | Meaning |
-| --- | --- |
-| **Marked complete** | The checkpoint was recorded as complete for its declared scope. |
-| **Partial** | The saved scope has limited coverage. Check the covered and missing resource counts before drawing firm conclusions. |
-| **No checkpoint** | The profile exists, but it has no saved checkpoint to inspect. |
-
-**Pinned version** is the checkpoint's version. The latest published version appears separately on **Overview**. The difference matters when an agent started work before a new context publication. Declared profile fields and actual graph evidence may have different coverage, so inspect both when the impact is unclear.
+**Marked complete** means the checkpoint was recorded as complete for its stated scope. **Partial** means it may be missing information. **No checkpoint** means there is no saved entry for that agent. Compare its **Pinned version** to the project version on **Overview**.
 
 ## 6. Drift Detection
 
 [Open Drift Detection](http://127.0.0.1:8017/command-center#drift).
 
-### Examine an agent assessment
+1. Select an assessment. Its row shows when it ran and how many agents were affected. Use **Older** or **Latest** to change pages.
+2. Select an agent. Check the outcome, severity, checkpoint version, and recommendation. **Affected** means the check found a relevant change. **Unaffected** means it found no impact within the scope it checked. **Indeterminate** means there was too little evidence for a clear answer.
+3. In **Before and after**, read changed values side by side. Open added or removed facts to inspect the record.
+4. Select a **Recorded finding** to read the reason and evidence. Use **Follow dependencies** or **Review remediation** to continue with the same agent and assessment.
 
-1. Choose an item under **Assessments**. Each row gives the assessment ID, time, and affected-agent count. Use **Older** or **Latest** to move between pages when those controls are shown.
-2. Select an agent outcome button. The site prefers a recorded affected agent when no agent is specified.
-3. Read the agent's **Severity**, **Checkpoint version**, and **Recommendation**. The header also gives the published version assessed at that time.
-4. Under **Before and after**, look for **Changed values**, **Added facts**, and **Removed facts**. A changed value pairs the previous and new statement. Select a fact or **Inspect changed entity** to see the entity and its evidence.
-5. Select a row under **Recorded findings**. Its inspector can show the change kind, severity, number of dependency steps, source witnesses, and path data.
-6. Use **Follow dependencies** to open Impact Analysis, or **Review remediation** to open Remediation Center for this same agent and assessment.
+Drift can come from code changes, changes to requirements or policies, changes to dependencies or runtime configuration, conflicting work between agents, or a proposed change that breaks a recorded constraint. The **What can drift?** panel calls these **Code**, **Specification**, **Environment**, **Coordination**, and **Intent** drift.
 
-| Outcome | How to read it |
-| --- | --- |
-| **Affected** | The assessment found a relevant change for that agent. Review the findings, scope, and recommended action. |
-| **Unaffected** | The assessment found no relevant impact for this agent within the evaluated scope. |
-| **Indeterminate** or **Decision deferred** | The evidence was insufficient to settle the outcome or action. Check the checkpoint coverage, unresolved evidence, and severity bounds when available. |
-
-### Interpret drift categories
-
-| Category | Example of the kind of change it describes |
-| --- | --- |
-| **Code drift** | Source or a service contract changed, such as a changed return type. |
-| **Specification drift** | A documented requirement, policy, or specification changed. |
-| **Environment drift** | A dependency, configuration, or runtime environment changed. |
-| **Coordination drift** | Parallel work overlaps or conflicts. |
-| **Intent drift** | A proposed change may contradict a recorded constraint or objective. |
-
-The **What can drift?** panel explains the categories. The selected agent's assessment shows the categories it actually recorded.
-
-### Compare two published versions directly
-
-1. Find **Compare context versions** lower on the Drift Detection page.
-2. Choose **Before version** and **After version**. When available, the default selection places the previous publication before the latest.
-3. Select **Compare versions**. The site requires two distinct published versions.
-4. Review the total counts of **Added facts**, **Removed facts**, and **Changed values**. The page shows a preview of up to 12 entries per change kind.
-5. For a separate historical graph view, select a version on **Overview** or use the **Graph** selector in Knowledge Graph.
-
-A version comparison shows differences between two shared graphs. An agent assessment considers one agent's checkpoint and dependencies. Use the version comparison to understand the project change, and the selected assessment to understand its effect on an agent.
-
+To compare the whole project instead of one agent, use **Compare context versions**. Pick different **Before version** and **After version** entries. The result shows totals and up to 12 examples per change kind.
 
 ## 7. Impact Analysis
 
 [Open Impact Analysis](http://127.0.0.1:8017/command-center#impact).
 
-Impact Analysis shows the dependency paths the selected assessment actually recorded. It answers how an agent is connected to a changed resource.
+From an agent's profile, select **View impact analysis**. Before the first change assessment, this shows the agent's tracked dependencies and a link to its saved baseline graph. After an assessment is recorded for the agent, the same link opens its latest recorded result.
 
-1. Open Impact Analysis directly, or select **Follow dependencies** from Drift Detection.
-2. Choose an **Assessment** and an agent. Choose the same pair you were inspecting in Drift Detection if you opened the page from the sidebar.
-3. In **Dependency path**, choose **All recorded paths** to see the combined view, or choose an individual numbered finding to isolate it.
-4. Select a node to see its graph evidence. Select an arrow to see the subject, predicate, object, and the traversal direction when available.
-5. Select a finding row below the graph to open the original change, dependency step count, severity, and witness details.
-6. Select **Review remediation** to continue with the same agent and assessment.
+Choose an assessment and agent. Choose **All recorded paths** or pick one item in **Dependency path**. Click a node, arrow, or the finding below the chart to see how the agent's work reaches the changed file or service.
 
-### Read the path correctly
-
-- The arrows preserve the direction of the stored relationship. If the arrow reads `orders → dependsOn → checkout`, the statement says orders depends on checkout.
-- The assessment can follow an incoming link to trace which agent or resource depends on a changed item. Check **Traversal direction in this finding** and the finding's raw path when investigating why a change reached a particular agent.
-- **Dependency steps** is the analysis's recorded hop count. A direct relationship with a checked resource can report zero intermediate dependency hops.
-- **Weak link** indicates the assessment marked the route as weak. Open **Source witnesses and recorded path** to inspect what supports it.
-- **No traversable impact path is recorded** means that this view has no path to draw for the selected agent and assessment. Select **Read assessment** and review direct findings, checkpoint coverage, or uncertainty. An agent may have an outcome even when there is no path diagram.
-
-Knowledge Graph neighborhoods answer which entities are connected. Impact Analysis answers which connections the selected assessment used.
+An arrow's direction shows the relationship as it was stored. For example, an arrow from orders to checkout can mean orders depends on checkout. The assessment can follow a link backward to find who depends on a changed item. Check the recorded traversal direction if that distinction matters. **Dependency steps** gives the recorded distance. **Weak link** means the path was marked as less certain. If there is no path to draw, use **Read assessment** to check the findings and checkpoint. Use **Review remediation** to see the action for this same agent.
 
 ## 8. Remediation Center
 
 [Open Remediation Center](http://127.0.0.1:8017/command-center#remediation).
 
-1. Select the relevant assessment and agent. From Overview, select the agent's action under **Latest assessment**. From Drift Detection or Impact Analysis, use **Review remediation**.
-2. Read the action badge and explanation. If the UI shows **Decision deferred**, inspect the uncertainty and evidence before choosing an operational response.
-3. Check the severity category and **Severity score**. A high score represents a more disruptive change under the recorded scoring factors. In the UI, a stored score of `0.625` displays as **62.5%**.
-4. Confirm **Previous version** and **New version**. These fields identify the versions linked by the patch.
-5. Read **Delivery**, **Acknowledgment**, and **Execution**. Treat each as a separate stage.
-6. If the record includes a required next step, read it above **See dependency paths**. Use that button to examine the recorded dependencies again.
-7. Expand the available details to see the scoring factors, context changes, and evidence.
+Choose an assessment and agent. Read the action, the reason, and the old and new versions. Open **Version-linked context patch** for the original update and **Decision evidence** for why the system chose the action.
 
-### What the actions mean
+For **RE-BRIEF** or **RE-PLAN**, review **Suggested agent prompt** and select **Copy prompt**. Paste it into the separate AI session working on that task. If clipboard access is unavailable, the site selects the text so you can copy it manually. Copying leaves the patch and its delivery, acknowledgment, and execution records as they were. Check those records and the agent's checkpoint separately to verify what happened.
 
-| Action | What it asks the agent or operator to do |
+| Action | What it asks for |
 | --- | --- |
-| **CONTINUE** | Keep the current plan and proceed within the assessed scope. |
-| **REFRESH** | Load changed context and retain the current plan. |
-| **RE-BRIEF** | Review changed assumptions or constraints before continuing. |
-| **RE-PLAN** | Revise the affected plan using the new context and preserve reusable work where possible. |
-| **ROLLBACK** | Return the affected agent to a verified checkpoint and validate against the current context. This concerns the agent's workspace and state. |
-| **RESTART** | Start the affected agent again when targeted recovery is unavailable. |
-| **Decision deferred** | Gather or review further evidence before selecting a corrective action. |
+| **CONTINUE** | Keep working with the current plan. |
+| **REFRESH** | Load the new information and keep the plan. |
+| **RE-BRIEF** | Review changes to assumptions or rules before continuing. |
+| **RE-PLAN** | Revise the affected part of the plan and keep work that still fits. |
+| **ROLLBACK** | Return the affected agent to a verified checkpoint and check it against the current context. |
+| **RESTART** | Start that agent again when a targeted recovery is unavailable. |
+| **Decision deferred** | Review more evidence before choosing an action. |
 
-### Severity and the expandable details
+**Severity score** estimates how disruptive the change could be. **Weighted severity factors** gives the reasons behind the score, including contract breakage, dependency distance, importance, invalid assumptions, violated rules, and conflicting work. **Severity bounds** gives a range when some evidence is missing.
 
-**Weighted severity factors** lists how much each recorded factor contributed. The configured weights assign 35% to contract or API breakage, 20% to dependency directness, 15% to criticality, and 10% each to invalidated assumptions, violated constraints, and conflicting work. The runtime can also use recorded path severity and decision evidence. Read the categorical verdict together with the weighted score.
+Read these three fields separately.
 
-**Severity bounds from uncertain facts** shows the recorded lower and upper estimates where missing information makes an exact result uncertain. **Version-linked context patch** opens the original patch, including its ID and available context or evidence. **Decision evidence** opens the recorded justification and inputs for the selected action. These panels appear when the underlying assessment contains the corresponding records.
-
-### Tell recommendation, delivery, and execution apart
-
-| Field or status | What it confirms |
+| Field | What it tells you |
 | --- | --- |
-| **Patch ID** | Which specific patch this panel refers to. Keep it when matching delivery and execution events. |
-| **No patch** | The outcome has no linked patch. This can occur with **CONTINUE**. |
-| **Queued** under Delivery | The patch was put in the delivery queue in the recorded workflow. |
-| **No receipt recorded** | A patch exists and no matching delivery receipt was returned. |
-| **Acknowledged** | The registry or journal recorded the agent acknowledgment for this patch. |
-| **No acknowledgment recorded** | The view found no acknowledgment for the patch. Review delivery and execution independently. |
-| **Execution** | The latest recorded execution state for the agent and patch. When an adapter reports execution, the record can show states such as prepared, started, succeeded, or failed. |
-| **No execution recorded** | The workspace has no saved execution result for the patch. |
-| **Execution error** | The failure information reported by the execution adapter, when available. |
+| **Delivery** | Whether the update was queued or has another recorded receipt. **No receipt recorded** means the site found no delivery record. |
+| **Acknowledgment** | Whether the agent recorded that it accepted the patch. |
+| **Execution** | Whether the agent's integration recorded an attempt, success, failure, or other execution state. An **Execution error** explains a recorded failure when available. |
 
-Inspecting the panel does not apply a patch. In an observer-only run, an action can have a queued patch and no acknowledgment or execution. Use a configured agent integration to act on a patch, then verify its actual receipts in the website. [Executable remediation and approvals](REMEDIATION_EXECUTION_REPORT.md).
+Use the **Patch ID** to find the same update in Event Timeline. Opening this page does not apply a patch. The FinPay observer demo can show queued delivery without acknowledgment or execution. [Agent execution and approvals](REMEDIATION_EXECUTION_REPORT.md).
 
 ## 9. Event Timeline
 
 [Open Event Timeline](http://127.0.0.1:8017/command-center#events).
 
-1. Read from the top for the latest events on the current page. Each row gives the event kind and time, and may give the agent.
-2. Choose **Event type** to filter the events on the current page. Return to **All event types** to see the complete page.
-3. Use **Older events** to page backward and **Latest events** to return to the newest page. The page requests up to 30 events.
-4. Select an event row to open its details. The dialog shows **Recorded at**, **Event ID**, and the commit or agent when captured.
-5. Expand **Recorded event payload** to see the original saved fields. If the event is an assessment, select **Open assessment** to continue in Drift Detection.
+The default **Flow chart** groups events into **Source change → Extraction → Validation & publication → Drift assessment → Remediation**. It runs left to right on desktop and top to bottom on small screens. The arrows show the usual stages. One page can hold several runs, so use an event's commit, version, or patch ID to see which records go together.
 
-### Common event sequences
+- Click a card to see its event ID, time, and available details. For an assessment, choose **Open assessment** to see the affected agents.
+- The count beside each stage shows how many events match on this page. Use **Show more** for additional records. **Other journal activity** includes items such as agent registration and checkpoint creation.
+- Use **Chronological list** to see the exact order, newest first. An event ID helps when two entries have the same displayed time.
+- Use **Event type** to filter the current page. Use **Older events** and **Latest events** to page through the journal.
+- Expand **Recorded event payload** for the raw details. To verify remediation, find delivery, acknowledgment, or execution events for the same patch ID.
 
-| Investigation | Events to look for |
-| --- | --- |
-| What changed in the repository? | **Git change** and the associated commit, then **Extraction completed** if a candidate was produced. |
-| Was the change published? | **Validation passed** and **Version published**. Inspect failures if the candidate did not progress. |
-| Was an agent assessed? | **Assessment**, plus any recorded **Severity decision** or **Remediation recommended** events. |
-| Was a patch produced and queued? | **Patch generated**, **Agent notification**, and **Patch delivery**, where present. Match agent and patch ID across records. |
-| Did the agent acknowledge or execute the patch? | Look for acknowledgment or execution records for the same patch. Confirm the summarized status in Remediation Center. |
-| How was context captured? | **Agent registered** and **Checkpoint created**, if captured by the connected registry. |
-| How long did a stage take? | Inspect timing events such as **Assessment timing**, **Publication timing**, or **Notification timing** when the run recorded them. |
-
-Event IDs identify records in the local journal. A newer ID helps establish recorded order when multiple events share a displayed timestamp. Timestamps appear in your browser's local formatting. The payload retains the recorded values.
 
 ## 10. Evaluation
 
 [Open Evaluation](http://127.0.0.1:8017/command-center#evaluation).
 
-This section reads the published research artifacts. The values are tied to their dataset, test environment, and recorded run. Changing the graph or selecting another agent does not change these measurements. The figures below describe the artifacts available with the supplied website.
+This page shows earlier research and test results. It does not measure your current workspace when you open it.
 
-### Summary cards
+| Card | What the recorded result means |
+| --- | --- |
+| **Clean-suite passes** | The recorded Windows test run passed 449 tests, skipped 13, and had no failures or errors. Open the test details to see individual results. |
+| **OFBiz inventory coverage** | The extractor found 4,065 of 4,065 declarations in the scored XML and Java sample. Open **Inventory limitations** to see what was outside that check. |
+| **CUAD excerpt accuracy** | The tested method selected the correct governing-law excerpt in 48 of 50 sampled cases. The result describes that task. |
+| **Verified query answers** | The strict graph answered 5 of 10 predefined questions under its evidence rules. See **Research limitations** for the separate graph validation outcome. |
 
-| Card | Recorded figure | Scope |
-| --- | --- | --- |
-| **Clean-suite passes** | **449** | Tests passed in the recorded clean Windows acceptance run. The **Acceptance test record** also shows 13 skipped, zero failures, zero errors, and the saved duration. |
-| **OFBiz inventory coverage** | **4,065 of 4,065** scored declarations | Comparison against the independent reference for the included XML and Java scope. Open **Inventory limitations** for excluded or independently unscored items. |
-| **CUAD excerpt accuracy** | **96%**, or **48 of 50** | Correct governing-law excerpt selections on the sampled task. Use the experimental scope when discussing broader semantic accuracy. |
-| **Verified query answers** | **5 of 10** | Predefined queries answered by the strict evidence projection. The validation status is a separate result described under **Research limitations**. |
+**Drift detection latency** shows how long earlier test cases took at different graph sizes. The **median** is the middle result. The **95th percentile** is the time that about 95% of those runs finished within. The 500-fact case recorded about **560 ms median** and **1,802 ms** at the 95th percentile across 60 runs.
 
-### Charts and details
+**Benchmarked extraction** reports the earlier full OFBiz run. It recorded 8,503,614 statements, roughly 29 minutes of elapsed time, and about 654 MiB of peak memory. The saved verdicts matched across 30 repeat runs in the tested setup.
 
-- **Drift detection latency** shows test cases grouped by the number of stored graph facts. The bar shows the median time, meaning the middle observed runtime. The 95th percentile summarizes the slower end. Read the displayed number of runs next to each case before comparing them. For example, the published 500-fact workload shows about **560 ms median** and **1,802 ms** at the 95th percentile across **60 runs**.
-- **Acceptance test record** identifies the commit associated with the recorded testing evidence. Open **Skipped and failing test details** for individual outcomes and reasons. A skipped test was excluded from that run, often because a required dataset or service was unavailable.
-- **Benchmarked extraction** lists the number of graph statements, wall time, peak process memory, scored reference declarations, and deterministic verdict repeatability. The recorded cold OFBiz run produced **8,503,614 statements** in about **1,763 seconds** with roughly **654 MiB** peak process memory. The verdict hashes matched across **30 recorded repeats** in their tested scope.
-- **Research limitations** describes the independent review still needed for open-ended business claims and real cross-source bridges, the unavailable verified SEC export, the difference between the one-model-agent live demonstration and a three-agent live trial, and the strict graph fixture's SHACL result.
-
-A fast test run or a successful graph shape check answers a different question from business correctness. Read the benchmark scope and the limitations when presenting the results. [Research results and discussion](RESEARCH_RESULTS_AND_DISCUSSION.md) · [Known limitations](KNOWN_LIMITATIONS.md) · [Published machine-readable results](../evaluation/final-research/results.json).
+Open **Research limitations** for the areas that still need evidence, including broader business claim review, real cross-source links, SEC filings, and a three-agent live trial. [Research results](RESEARCH_RESULTS_AND_DISCUSSION.md) · [Known limits](KNOWN_LIMITATIONS.md) · [Raw results](../evaluation/final-research/results.json)
 
 ## Walk through the FinPay demonstration
 
-The supplied **Git demonstration** begins with a small repository containing `Payment.java`, an XML service definition, and a seed graph. An initial publication and agent checkpoints are created. A later Git commit changes the `processPayment` return type from `PaymentResult` to `TransactionResult`. The orchestrator publishes the updated context, assesses the observer profiles, and saves recommendations and patch events.
+This walkthrough takes about five minutes. Three observer profiles start from an earlier version. A Git commit changes the return type of `processPayment()` from `PaymentResult` to `TransactionResult`.
 
-### Follow the change from code to agent action
+1. Open **Overview**. Look for **Git demonstration**, two recent versions, three registered agents, and two affected agents in the supplied demo.
+2. In **Source Explorer**, search for `Payment.java`. Open the result and point out `TransactionResult` in the current code. Search for `services.xml` to see where the payment service is declared.
+3. In **Drift Detection**, select the newest assessment and **B · Affected**. Use **Compare context versions** to show the earlier and later facts, then return to the agent's result.
+4. Select **Follow dependencies**. Show the path from Agent B's checkout work to the changed service. Switch to Agent C to show the orders path.
+5. Open **Remediation Center**. Compare **B → RE-PLAN**, **C → RE-BRIEF**, and **A → CONTINUE**. Open B's patch and show the old and new versions. The supplied observer run records the patch as queued. The execution and acknowledgment fields show what has actually been recorded.
+6. Open **Event Timeline → Flow chart**. Click **Git change**, **Version published**, **Assessment**, and **Patch delivery** to follow the change through the saved records.
+7. If you have extra time, open the saved **Codeflix** graph. Focus `App.tsx`, then click **loads styles App.css** or **imports DashboardHome** to show the source line behind a real imported relationship.
 
-1. On **Overview**, confirm **Git demonstration** and look at **Context version**. The supplied store shows **17 graph entities**, **12 relationships**, **3 registered agents**, and **2 affected agents** in the active assessment.
-2. Open **Source Explorer**. Search for `Payment.java`, choose its result, and locate `TransactionResult` in the current working-copy preview. Search for `services.xml` separately to inspect the registered `processPayment` service definition.
-3. Open **Drift Detection** and select the latest assessment. In **Compare context versions**, choose the previous publication under **Before version**, the current publication under **After version**, and select **Compare versions**. Review the changed and added or removed statements in the result.
-4. Select **B · Affected** and read its saved checkpoint and code drift finding. Select **Follow dependencies** to see how the checkout task and module connect to the changed payment service.
-5. Open **Remediation Center** for Agent B. The recorded action is **RE-PLAN**. Expand **Version-linked context patch** to see the old and new versions. In the supplied observer run, delivery is **Queued**, no acknowledgment was recorded, and no execution was recorded.
-6. Switch to **C · Affected** while keeping the same assessment. The recorded action is **RE-BRIEF**. Inspect its path through the orders dependencies.
-7. Switch to **A · Unaffected**. Its action is **CONTINUE**. The catalog work remains outside the recorded payment impact in this example.
-8. In **Agent Monitoring**, open Agent B's checkpoint and choose **Browse checkpoint graph**. Compare that earlier agent view with **Current context** in Knowledge Graph.
-9. Open **Event Timeline** and inspect **Git change**, **Version published**, **Assessment**, **Patch generated**, and **Patch delivery** when they are on the current page. If needed, page back with **Older events**. Confirm the associated commit, version, agent, and patch ID in the raw event payload.
-
-IDs, hashes, and times vary across demonstration runs. The source and verdict examples above describe the supplied observer scenario. The optional live-agent demonstration has a different receipt trail when its model and validation complete. [Live-agent and offline walkthrough](DEMO_GUIDE.md).
+If you only have three minutes, show the old and new payment type, Agent B's dependency path, and the three different recommendations. Event IDs and timestamps vary between runs. Select the newest assessment in your copy of the demo. [Live-agent and offline demo commands](DEMO_GUIDE.md)
 
 ## Classic Explorer
 
-Open **Classic explorer** at the bottom of the sidebar or go to the [Classic Explorer](http://127.0.0.1:8017/dashboard). It uses the same server, graph store, and journal. Return to [the Command Center](http://127.0.0.1:8017/command-center) at any time.
+Choose **Classic explorer** at the bottom of the sidebar for the older view of the same workspace.
 
-| Classic feature | How to use it |
-| --- | --- |
-| **Find anything in the graph** | Enter part of a service, task, policy, or other entity label. |
-| **Refine results** | Expand the confidence, extraction method, source graph, and source file filters. Select **Apply filters**. |
-| **Source navigator** | Select a graph partition to scope the view. Source totals show stored triples. A combined version remains the current graph scope when available. |
-| **Reset** | Clear the graph filters and return to the default scope. |
-| **Graph** and **List** | Switch between the canvas and the same result as a list. The expandable node directory provides another way to open evidence. |
-| **Zoom out**, **Zoom in**, and **Fit graph** | Change the camera or bring the visible result back into view. |
-| **Auto-layout** | Toggle the graph's automatic rearrangement while exploring. |
-| **Evidence inspector** | Select a node or arrow to read its technical details and source witnesses. **Focus** centers the selected node or its neighborhood. **Clear** removes the selection. |
-| **Export graph** | Download the currently displayed graph payload as JSON, including its nodes, edges, filters, export time, and truncation state when applicable. Narrow a large graph before exporting a focused result. |
-| **Context drift monitoring** | Browse agents, snapshots, drift, remediation, versions, and the timeline from panels on the same page. |
-| **Version comparison** | Choose **Previous version** and **New version**, then select **Compare versions** or **View new version in graph**. |
-| **SHACL validation** | Under **Monitoring**, select **Load validation results** to see the relevant stored validation report or request checks on the available graph data. Review the report scope because a failed candidate and a prior published version can coexist. |
-| Built-in help | Expand **How this fits into context drift detection** or **What am I looking at? A quick guide** for orientation. |
+- **Find anything in the graph**, **Refine results**, and **Source navigator** narrow the results.
+- **Graph** and **List** switch how those results appear. Use **Zoom**, **Fit graph**, and **Auto-layout** to arrange the canvas.
+- Click a dot or arrow to inspect it. **Focus** centers the selection, and **Clear** removes the selection.
+- **Export graph** downloads the visible nodes, links, and filter settings as JSON. Check the displayed limits if you need a more complete export.
+- **Monitoring** shows agent checkpoints, assessments, version comparisons, patches, and journal entries together. **Load validation results** opens the relevant graph checks. Check which candidate or graph the report covers.
 
-The classic graph's visible count, export, and related item list reflect the filters you have applied. The classic validation panel can take longer on large datasets. [Classic dashboard details](drift-dashboard.md).
+[Classic dashboard details](drift-dashboard.md)
 
 ## Run or reopen the website
 
-Skip these commands while the website on port 8017 is already working. Run commands from the repository root in a PowerShell terminal using the environment with the project's requirements installed. [Installation and dataset preparation](../README.md#install).
+If [port 8017](http://127.0.0.1:8017/command-center) already works, you can skip this section. Run the commands below from the Context Atlas repository in PowerShell with the project's Python environment active. [Install the requirements](../README.md#install)
 
-### Reopen the existing versioned demonstration
+Use one server command at a time on port 8017. If you started the current server in a terminal, press **Ctrl+C** there before switching workspaces. Leave the new server's terminal open while using the website.
 
-After stopping its previous server process, start the existing store with its original source directory.
+### Reopen the saved FinPay demo
 
 ```powershell
 $env:PYTHONPATH = 'src'
 python serve_contract_api.py --context-store .tools/command-center-demo/quads --source-root .tools/command-center-demo/source --demo-context --port 8017
 ```
 
-Leave the terminal running while you use the site. If you started it in that terminal, use **Ctrl+C** there to stop it. Reopening the same store keeps its recorded version history and agent checkpoints. Open the [Command Center](http://127.0.0.1:8017/command-center).
+### Create a fresh FinPay demo
 
-### Create a fresh FinPay demonstration
-
-Choose a new output directory. The demo script requires a directory that does not already exist. This creates a separate Git repository and graph store.
+The first command needs a new output directory. The second command opens the saved demo.
 
 ```powershell
 $env:PYTHONPATH = 'src'
@@ -507,21 +335,21 @@ python scripts/demo_drift_orchestration.py --out $demo
 python serve_contract_api.py --context-store "$demo/quads" --source-root "$demo/source" --demo-context --port 8017
 ```
 
-The first command produces the project changes and assessment records. The second starts the website. The `--demo-context` flag labels the opened store as demonstration data.
-
-### Use the graph fixtures
-
-After freeing port 8017, start the graph samples with their own mode.
+### Use fixtures or import from an empty landing page
 
 ```powershell
 python serve_contract_api.py --demo --port 8017
 ```
 
-Use this for Source Explorer, Extraction Studio, and Knowledge Graph practice. For comparisons, affected agents, and remediation events, reopen the versioned demo instead.
+For a blank starting page with **Import project** available, use this instead.
 
-### Use extracted data or your own context store
+```powershell
+python serve_contract_api.py --empty --port 8017
+```
 
-Use one of the following forms. The path strings are examples to replace with your actual directories.
+### Use data from your own project
+
+Load previously extracted Turtle files with `--data`, or open saved versions and agent records with `--context-store`. The paths below are examples. The optional `--source-root` lets Source Explorer preview registered files under that directory.
 
 ```powershell
 python serve_contract_api.py --data .tools/normalized --source-root 'C:\data\project-source' --port 8017
@@ -531,64 +359,48 @@ python serve_contract_api.py --data .tools/normalized --source-root 'C:\data\pro
 python serve_contract_api.py --context-store .tools/my-workspace/quads --source-root 'C:\data\project-source' --port 8017
 ```
 
-- **`--data`** reads recognized Turtle files in a directory. To validate the prepared dataset before serving it, follow the documented extraction and SHACL commands.
-- **`--context-store`** opens saved graphs, versions, registered agents, and available journal history. Omit **`--demo-context`** for your own recorded workspace.
-- **`--source-root`** is optional. Set it to the directory relative to which your indexed source paths were recorded if you want local previews and document downloads.
-- To publish subsequent Git changes automatically, configure the optional orchestrator and monitoring interval as documented for a versioned store. An operator can also trigger a committed revision through the configured local workflow. The Command Center inspects the resulting records.
-- Use the loopback address on the machine running the service. The supplied local server trusts the local operator and may show files and evidence from the registered source root.
-
-[Prepare your datasets](../README.md#prepare-datasets-and-build-context) · [Orchestrate committed changes](drift-orchestration.md) · [Configuration and providers](configuration.md).
+To follow new Git commits automatically, use the repository and monitoring settings in the orchestration guide. The local server is intended for the computer running it. [Prepare project data](../README.md#prepare-datasets-and-build-context) · [Follow changes in a local Git checkout](drift-orchestration.md) · [Configure providers](configuration.md)
 
 ## Troubleshooting
 
 | What you see | What to check |
 | --- | --- |
-| **Connection refused** | Open `http://127.0.0.1:8017/command-center` on the server machine. Start or reopen the server on that port if it stopped. |
-| Starting the server reports that port 8017 is in use | Check the address in your browser first. If a Context Atlas server is already listening, reuse it or stop that process before starting a different workspace on 8017. |
-| **Store unavailable** | Select **Refresh workspace**. If it persists, open the local graph summary to confirm the API is running. Check the server logs for an invalid data path or store error. |
-| The graph is empty | Verify the workspace mode, graph selector, and applied filters. Clear search and source filters and choose **Both methods** and **Any confidence**. Load the expected Turtle partitions or open the versioned demo if the store itself has no data. |
-| I can see an entity but no arrows | The other end may have been filtered out. Clear the search and try **Focus neighborhood**, or change graph scope. Cross-source edges can be stored in a separate partition. |
-| The graph has too many nodes | Filter by graph, source, method, or label. Turn off **Relationship labels** if text overlaps. Use **Entity directory** and **Focus neighborhood** to work with one entity at a time. |
-| A node's confidence is blank | The selected record lacks a score. Use **Any confidence** to include it and inspect its provenance. |
-| Full source content is unavailable | Check the exact registered source reference, selected graph, configured **`--source-root`**, and whether a matching supported file exists underneath it. For a remote artifact, look for a stored excerpt or location. |
-| The source preview differs from a historical finding | The local preview is the current working copy. Inspect the relevant historical graph, witness location, source hash, and before/after statements for that earlier version. |
-| No agents, assessments, or journal entries appear | Check whether the badge says **Fixture demo** or **Local graph**. Open the versioned Git demonstration or a store that contains the required records. |
-| I can only select one context version | Comparison needs two published versions. Ensure both runs published successfully and that you opened the correct saved store. |
-| An old assessment shows drift but Overview shows no active impact | Open the assessment and compare its published version and agent checkpoint with the current records. The Overview count is tied to current matching evidence. |
-| An affected agent has no path diagram | Open **Recorded findings** in Drift Detection and inspect whether the assessment captured direct changes, a partial checkpoint, or another form of evidence without a drawable path. |
-| A patch was queued but the agent did not apply it | Confirm the workspace mode, then inspect acknowledgment and execution. The observer demo does not run agent remediation. In a configured agent workspace, inspect the delivery adapter and the journal for the same patch ID. |
-| No new timeline updates appear | Check whether you have a connected registry, close the inspector, and use **Refresh workspace**. If you are on an older page or using an event-type filter, return to **Latest events** or clear the filter. |
-| The Evaluation numbers are unchanged after a new assessment | Open the relevant assessment or event for runtime data. Evaluation displays published offline evidence. |
-| A report says validation failed | Inspect which source or candidate was validated. Compare the failed event with the current publication and its commit. An earlier version can remain available for investigation. |
-
-[Check the local graph summary](http://127.0.0.1:8017/graph/summary).
+| The page will not open | On the server computer, try `http://127.0.0.1:8017/command-center`. Start the local server if it is off. |
+| Port 8017 is already in use | Try the website first. Reuse the running server or stop it before starting another workspace on that port. |
+| An import failed | Read the error. Confirm that the URL points to a public GitHub repository, that GitHub is reachable, and that the repository fits the active limits. |
+| There are dots but few or no lines | Clear filters and try **Focus neighborhood**. Imported links require a supported, resolvable connection in the source. Import older workspaces again to get newer link extraction and labels. |
+| The graph is difficult to read | Filter by file or name, switch off **Relationship labels**, or use **Focus neighborhood** and **Entity directory**. |
+| A confidence score is missing | Use **Any confidence** and inspect the source. Some facts have no stored score. |
+| A file has no preview | Check the graph, recorded path, and configured **`--source-root`**. For an external document, look for a saved excerpt. |
+| The preview differs from the historical record | The preview shows the file on disk now. Check the saved version, witness, and source hash for the older record. |
+| There are no agents or timeline events | Check the workspace badge. Open the recorded FinPay demo or a store with agent history. A fixture graph has no journal, and a GitHub import does not register agents. |
+| Version comparison is unavailable | Check that the store has at least two published versions. |
+| An old assessment shows affected agents but Overview does not | Compare the old assessment's version and checkpoint to the current ones. Overview counts active impact for current records. |
+| A patch is queued and the agent has not acted | Check acknowledgment and execution for that patch. The observer demo records delivery without running the agent. |
+| Timeline updates seem missing | Close the inspector, clear the event filter, return to the latest page, and select **Refresh workspace**. |
+| A validation check failed | Read the validation event to see which candidate failed. The latest successful publication can stay current. |
+| Evaluation numbers did not change | Evaluation shows saved research results. Check Overview, Drift Detection, or Event Timeline for current activity. |
 
 ## Read-only API reference
 
-The website and the API share the local server. Use the [interactive API documentation](http://127.0.0.1:8017/docs) to inspect responses directly. You can open the read endpoints below in the browser when the right workspace is connected.
+The optional [local API page](http://127.0.0.1:8017/docs) is useful when you need to see the data behind the site. Use the same workspace and graph in the API as you use in the UI. For an imported workspace, its API paths start with the `/projects/<id>` part of its address.
 
-| What you want to inspect | Local endpoint |
+| To see | Read this route |
 | --- | --- |
-| Graph partitions and whether monitoring is connected | `GET /graph/summary` |
-| Runtime entity and relationship counts | `GET /graph/statistics` |
-| Node and edge results, entity metadata, and witnesses | `GET /graph/nodes`, `GET /node`, `GET /assertions` |
-| Indexed sources, source detail, and neighbors | `GET /workbench/sources`, `GET /workbench/source`, `GET /workbench/neighborhood` |
-| Current version, version history, and comparison | `GET /context/version`, `GET /context/versions`, `GET /context/compare` |
-| Overview and registered agent profile | `GET /context/overview`, `GET /context/agents/{id}` |
-| Agent checkpoints | `GET /context/agents/{id}/snapshots`, `GET /context/agents/{id}/snapshots/{checkpoint}` |
-| Assessment list and detail | `GET /context/drift`, `GET /context/drift/{event}` |
-| Per-agent action, patch, and severity | `GET /context/drift/{event}/agents/{id}/remediation`, `GET /context/drift/{event}/agents/{id}/patch`, `GET /context/drift/{event}/agents/{id}/severity` |
-| Journal history and event details | `GET /context/events`, `GET /context/events/{event}` |
-| SHACL and incomplete provenance reports | `GET /context/validation`, `GET /facts/incomplete-provenance` |
-| Published evaluation evidence | `GET /workbench/evaluation` |
+| Workspace summary and counts | `/graph/summary`, `/graph/statistics`, `/context/overview` |
+| Nodes, evidence, and sources | `/graph/nodes`, `/node`, `/assertions`, `/workbench/sources`, `/workbench/source`, `/workbench/neighborhood` |
+| Versions and comparison | `/context/version`, `/context/versions`, `/context/compare` |
+| Agent profile and checkpoints | `/context/agents/{id}`, `/context/agents/{id}/snapshots` |
+| Drift, patches, and events | `/context/drift`, `/context/drift/{event}`, `/context/drift/{event}/agents/{id}/remediation`, `/context/events` |
+| Shape checks and saved research | `/context/validation`, `/facts/incomplete-provenance`, `/workbench/evaluation` |
 
-For example, this PowerShell command reads the agent profile for Agent B from the supplied demo.
+For example, PowerShell can ask the FinPay workspace for Agent B's saved profile.
 
 ```powershell
 Invoke-RestMethod 'http://127.0.0.1:8017/context/agents/B' | ConvertTo-Json -Depth 8
 ```
 
-If you need a custom graph question, the local `POST /sparql` endpoint supports bounded, read-only SPARQL queries. The example below selects relationship statements from the current published graph in a versioned workspace. The `LIMIT` and request `limit` constrain the returned results.
+To try a custom read-only graph query, this example returns up to ten statements from the currently published version. With graph-only data, replace `urn:ground_truth` with a loaded graph name from `/graph/summary`.
 
 ```powershell
 $body = @{
@@ -599,5 +411,3 @@ $body = @{
 Invoke-RestMethod 'http://127.0.0.1:8017/sparql' `
   -Method Post -ContentType 'application/json' -Body $body
 ```
-
-For graph-only data, choose the name of a loaded partition from `/graph/summary` and use that graph in the query. Keep the same graph scope when comparing an API response with what the website displays.

@@ -55,6 +55,13 @@ def test_monitoring_reads_real_orchestration_records(runtime):
         remediation = api.get(root + "/remediation").json()
         assert remediation["action"] == demo["agents"]["B"]["remediation"]
         assert remediation["status"]["patch_delivery"]
+        brief = api.get(f"/context/drift/{event}/agents/C/remediation").json()["prompt"]
+        assert "RE-PLAN" in remediation["prompt"] and "Revise the affected steps" in remediation["prompt"]
+        assert "RE-BRIEF" in brief and "keeping the current plan" in brief
+        for prompt in (remediation["prompt"], brief):
+            assert all(value in prompt for value in
+                       ("PaymentResult", "TransactionResult", demo["baseline"], demo["manifest"], "Payment.java"))
+        assert api.get(f"/context/drift/{event}/agents/A/remediation").json()["prompt"] is None
         assert api.get("/context/specifications").json() == {"specifications": []}
         validation = api.get("/context/validation?limit=1").json()
         assert validation["report"]["conforms"] and validation["event"]
@@ -86,11 +93,16 @@ def test_manual_trigger_uses_a_new_committed_change(runtime):
     commit = repo.index.commit("Restore previous API", author=author, committer=author)
     engine = Orchestrator(registry, source, folder / "state", seed_path="context.ttl")
     with TestClient(create_app(store, context_registry=registry, orchestrator=engine)) as api:
+        event_id = api.get("/context/drift").json()["assessments"][0]["id"]
+        old_endpoint = f"/context/drift/{event_id}/agents/B/remediation"
+        old_prompt = api.get(old_endpoint).json()["prompt"]
+        assert old_prompt and demo["manifest"] in old_prompt
         result = api.post("/context/orchestrate?revision=HEAD")
         assert result.status_code == 200
         assert result.json()["commit_sha"] == commit.hexsha
         current = api.get("/context/version").json()["current"]["version"]
         assert current == "git-" + commit.hexsha and current != demo["manifest"]
+        assert api.get(old_endpoint).json()["prompt"] == old_prompt
         assert api.post("/context/orchestrate?revision=HEAD").json()["duplicate"]
 
 

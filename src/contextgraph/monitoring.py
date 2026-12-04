@@ -16,6 +16,7 @@ from .contract_store import GRAPH_FILES
 from .contract_validate import validate_partitions
 from .drift.drift_detector import _keep, triple_json
 from .drift.registry import REGISTRY, TRUTH, identifier
+from .drift.remediation_prompt import build_remediation_prompt
 from .drift.sparql_diff import exact_changes, reconcile_blank_objects
 
 PAGE = Annotated[int, Query(ge=1, le=200)]
@@ -180,6 +181,7 @@ def attach_monitoring(app, store, registry, edge_props, *, orchestrator=None):
                                                      "checkpoint": registry.snapshot_info(str(checkpoint))}
         deferred = item.get("decision_status") == "deferred" or item["assessment"] == "indeterminate"
         return {"action": item["remediation"], "decision": item.get("decision"), "patch": patch,
+                "prompt": build_remediation_prompt(patch, action=item["remediation"], deferred=deferred),
                 "decision_status": "deferred" if deferred else "decided",
                 "execution": log.remediation_status(agent_id, patch["patch_id"]) if patch else None,
                 "status": receipts}

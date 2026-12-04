@@ -398,7 +398,7 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
             row["partition"] = row["partition"] or graph
         return {"assertions": rows}
 
-    @app.get("/dashboard", response_class=None)
+    @app.get("/dashboard", response_class=HTMLResponse)
     def dashboard():
         page = DASHBOARD_PATH.read_text(encoding="utf-8")
         return HTMLResponse(page)

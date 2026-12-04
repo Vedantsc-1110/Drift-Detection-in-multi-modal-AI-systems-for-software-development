@@ -214,6 +214,7 @@ function showNode(id, graph = "", label = "") {
     ]);
     const actions = h("div", "actionline",
       link("Find in graph", "graph", {focus: id, graph}),
+      workspaceBase && node && link("Track as agent dependency", "agents", {dependency: id}),
       node?.source && link("Open source", "sources", {source: node.source, graph}));
     const witnessActions = rows(witnesses.assertions, w => row(
       w.relationshipLabel || words(w.predicate), [w.source, w.location].filter(Boolean).join(" · "),
@@ -547,8 +548,54 @@ function refs(values, graph) {
     return tag(fmt(value));
   }));
 }
+function postWorkspace(path, body) {
+  return read(path, {}, {method: "POST", ...(body && {
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+  })});
+}
+function importTracking(overview, params) {
+  const status = h("p", "meta");
+  status.setAttribute("role", "status");
+  const agent = input("e.g. docs-agent");
+  const name = input("e.g. Documentation assistant");
+  const role = input("e.g. Document the checkout service");
+  const dependency = input("Paste the entity URI", params.get("dependency") || "");
+  dependency.maxLength = 2048;
+  [agent, name, role, dependency].forEach(control => { control.required = true; });
+  const registration = form([
+    field("Agent ID", agent), field("Agent name", name), field("Role or task", role),
+    field("Dependency entity URI", dependency, true)
+  ], async () => {
+    const submit = registration.querySelector("button");
+    submit.disabled = true;
+    status.textContent = "Recording the agent’s baseline…";
+    try {
+      const record = await postWorkspace("/workbench/tracked-agents", {
+        agent_id: agent.value.trim(), name: name.value.trim(), role: role.value.trim(),
+        dependency: dependency.value.trim(), baseline: overview.version.version
+      });
+      shared = null;
+      navTo("agents", {id: record.agent_id});
+    } catch (problem) { status.textContent = problem.message; }
+    finally { submit.disabled = false; }
+  }, "Register agent and save baseline");
+  const updates = button("Check GitHub for changes", async () => {
+    updates.disabled = true;
+    status.textContent = "Fetching the default branch and assessing registered agents…";
+    try {
+      const result = await postWorkspace("/workbench/check-project-updates");
+      status.replaceChildren(result.duplicate ? "This commit was already checked. " : "Finished checking the latest commit. ",
+        link("Review remediation", "remediation"));
+      shared = null;
+    } catch (problem) { status.textContent = problem.message; }
+    finally { updates.disabled = false; }
+  });
+  return panel("Track agents in this import",
+    "Pick an entity from Knowledge Graph that your external agent uses, then save a baseline before checking for changes.",
+    h("div", "stack", registration, h("div", "actionline", updates), status));
+}
 async function agentsView(root, params) {
-  const {overview} = await ready();
+  const {overview, summary} = await ready();
   if (!root.isConnected) return;
   const id = params.get("id") || overview.agents[0]?.agent_id;
   const detail = h("div", "stack", id ? busy("Loading agent profile…") :
@@ -557,7 +604,8 @@ async function agentsView(root, params) {
     h("div", "grid rail-grid", panel("Registered agents", "Select an agent to inspect its context.",
       rows(overview.agents, item => row(item.name, item.role, () => navTo("agents", {id: item.agent_id}), "users"),
         "No agents are registered.")),
-    panel("Agent context", "A checkpoint records the context available to the agent at a point in time.", detail)));
+    panel("Agent context", "A checkpoint records the context available to the agent at a point in time.", detail)),
+    summary.mode === "github" && overview.version && importTracking(overview, params));
   if (!id) return;
   try {
     const [response, history] = await Promise.all([read("/context/agents/" + encodeURIComponent(id)),
@@ -567,6 +615,7 @@ async function agentsView(root, params) {
     const cp = item.checkpoint;
     const scope = cp?.graph || "";
     detail.replaceChildren(h("h3", "", item.name),
+      h("div", "actionline", link("View impact analysis", "impact", {agent: id})),
       facts([["Agent ID", item.agent_id], ["Role", item.role], ["Project", words(item.project)],
         ["Assigned task", refs([item.task].filter(Boolean), scope)], ["Pinned version", cp?.version],
         ["Checkpoint coverage", cp ? (cp.complete ? "Marked complete" : "Partial") : "No checkpoint"],
@@ -652,8 +701,37 @@ async function versionCompare(root, params) {
   if (params.get("previous") && params.get("latest")) compare();
   return body;
 }
+async function baselineImpact(detail, requestedAgent) {
+  try {
+    const {overview, summary} = await ready();
+    const id = requestedAgent || overview.agents[0]?.agent_id;
+    const {agent} = id ? await read("/context/agents/" + encodeURIComponent(id)) : {};
+    if (!detail.isConnected) return;
+    if (!agent) {
+      detail.replaceChildren(empty("Register an agent and save a checkpoint to start tracking its dependencies."),
+        link("Open Agent Monitoring", "agents"));
+      return;
+    }
+    const checkpoint = agent.checkpoint;
+    const choice = select(overview.agents.map(item => [item.agent_id, item.name]), id);
+    choice.addEventListener("change", () => navTo("impact", {agent: choice.value}));
+    const scope = checkpoint?.graph || "";
+    detail.replaceChildren(field("Agent", choice),
+      h("h3", "", "Tracked dependency baseline"),
+      empty("No change assessment has been recorded for this agent. This view shows the context being tracked."),
+      facts([["Baseline version", checkpoint?.version], ["Referenced entities", refs(agent.entities, scope)],
+        ["Dependencies", refs(agent.dependencies, scope)], ["Services", refs(agent.services, scope)],
+        ["Documents", refs(agent.documents, scope)], ["Specifications", refs(agent.specifications, scope)]]),
+      h("div", "actionline",
+        checkpoint && link("Explore baseline graph", "graph", {graph: scope}),
+        link(summary.mode === "github" ? "Go to Agent Monitoring to check for changes" : "Open agent profile",
+          "agents", {id})));
+  } catch (problem) { if (detail.isConnected) detail.replaceChildren(error(problem.message, () => render(false))); }
+}
 async function assessmentPage(root, params, mode) {
-  const data = await read("/context/drift", {limit: 30, before: params.get("before")});
+  const agent = params.get("agent");
+  const data = await read("/context/drift", {limit: 30, before: params.get("before"),
+    agent: mode === "impact" ? agent : null});
   if (!root.isConnected) return;
   const selection = params.get("event") || data.assessments[0]?.id;
   const headingConfig = {
@@ -661,17 +739,18 @@ async function assessmentPage(root, params, mode) {
     impact: ["Impact Analysis", "Follow recorded dependency paths from agents to changed knowledge. A path explains why an agent may be affected."],
     remediation: ["Remediation Center", "Review what the system recommends, why it recommends it, and whether the agent received or applied the patch."]
   };
-  const detail = h("div", "stack", selection ? busy("Loading recorded assessment…") :
+  const detail = h("div", "stack", selection ? busy("Loading recorded assessment…") : mode === "impact" ?
+    busy("Loading tracked dependencies…") :
     empty("No assessments are recorded. Connect a versioned workspace and run an assessment to populate this view."));
   const assessList = rows(data.assessments, item => {
     const affected = item.agents.filter(agent => agent.assessment === "affected").length;
     return row("Assessment #" + item.id, showTime(item.timestamp) + " · " + affected + " affected",
-      () => navTo(mode, {event: item.id, before: params.get("before")}), "pulse");
+      () => navTo(mode, {event: item.id, before: params.get("before"), agent}), "pulse");
   }, "No recorded assessments.");
   const left = panel("Assessments", "Each entry compares one published context with saved agent checkpoints.",
     h("div", "", assessList, h("div", "actionline",
-      params.get("before") && link("Latest", mode),
-      data.assessments.length === 30 && link("Older", mode, {before: data.assessments.at(-1).id}))));
+      params.get("before") && link("Latest", mode, {agent}),
+      data.assessments.length === 30 && link("Older", mode, {before: data.assessments.at(-1).id, agent}))));
   root.replaceChildren(heading(...headingConfig[mode]),
     h("div", "grid rail-grid", left, panel(mode === "impact" ? "Dependency paths" :
       mode === "remediation" ? "Recorded action" : "Assessment evidence",
@@ -684,7 +763,10 @@ async function assessmentPage(root, params, mode) {
     versionCompare(root, params).then(view => { if (comparison.isConnected) comparison.replaceChildren(view); })
       .catch(problem => { if (comparison.isConnected) comparison.replaceChildren(error(problem.message)); });
   }
-  if (!selection) return;
+  if (!selection) {
+    if (mode === "impact") await baselineImpact(detail, agent);
+    return;
+  }
   try {
     const event = await read("/context/drift/" + encodeURIComponent(selection));
     if (!root.isConnected) return;
@@ -784,6 +866,27 @@ const ACTION_HELP = {
   "ROLLBACK": "Restore the agent’s verified checkpoint and validate against the current context.",
   "RESTART": "Start the affected agent again if targeted recovery is unavailable."
 };
+function promptPreview(prompt) {
+  const preview = h("textarea", "remediation-prompt");
+  preview.readOnly = true;
+  preview.rows = 9;
+  preview.value = prompt;
+  const status = h("p", "meta");
+  status.setAttribute("role", "status");
+  const copy = button("Copy prompt", async () => {
+    try {
+      await navigator.clipboard.writeText(preview.value);
+      status.textContent = "Prompt copied.";
+    } catch (_) {
+      preview.focus();
+      preview.select();
+      status.textContent = "Clipboard access is unavailable. Copy the selected text manually.";
+    }
+  });
+  return h("section", "stack", h("h3", "", "Suggested agent prompt"),
+    h("p", "", "Review this prompt, then paste it into the separate AI session working on this task."),
+    field("Prompt preview", preview), h("div", "actionline", copy, status));
+}
 function remediationView(event, agent, verdict, result) {
   const patch = result.patch;
   const status = result.status || {};
@@ -799,27 +902,103 @@ function remediationView(event, agent, verdict, result) {
       ["Execution", result.execution?.state || "No execution recorded"],
       ["Execution error", result.execution?.error], ["Patch ID", patch?.patch_id]]),
     patch?.required_next_step && h("p", "", patch.required_next_step),
+    result.prompt && promptPreview(result.prompt),
     h("div", "actionline", link("See dependency paths", "impact", {event: event.id, agent})),
     verdict.severity?.contributions && raw("Weighted severity factors", verdict.severity.contributions),
     verdict.severity_bounds && raw("Severity bounds from uncertain facts", verdict.severity_bounds),
     patch && raw("Version-linked context patch", patch), result.decision && raw("Decision evidence", result.decision));
 }
 
+const EVENT_STAGES = [
+  ["Source change", "branch", "git_change worktree_observed commit_ignored"],
+  ["Extraction", "layers", "extraction_completed"],
+  ["Validation & publication", "shield", "validation_passed validation_failed version_published publication_timing ground_truth_published specification_published ancestor_rejected"],
+  ["Drift assessment", "pulse", "assessment assessment_timing severity_decision"],
+  ["Remediation", "route", "agent_notification patch_generated patch_delivery patch_acknowledged agent_acknowledgement acknowledgement_failed resume_request notification_timing"]
+].map(([title, glyph, types]) => ({title, glyph, types: new Set(types.split(" "))}));
+
+const eventStage = kind => EVENT_STAGES.findIndex(stage => stage.types.has(kind) || (
+  stage.title === "Remediation" && kind.startsWith("remediation_")));
+const FLOW_MILESTONES = new Set(["git_change", "extraction_completed", "validation_passed",
+  "version_published", "ground_truth_published", "assessment", "remediation_recommended",
+  "patch_generated", "patch_delivery", "patch_acknowledged", "agent_acknowledgement", "remediation_succeeded"]);
+
+function eventFlow(events) {
+  const stages = EVENT_STAGES.map(() => []);
+  const other = [];
+  for (const item of events) {
+    const stage = eventStage(item.event);
+    (stage === -1 ? other : stages[stage]).push(item);
+  }
+  const eventButton = item => {
+    const agent = item.agent && (item.agent.includes("/") ? localName(item.agent) : item.agent);
+    const failure = /failed|rejected/.test(item.event);
+    const control = button([
+      h("span", "flow-event-title" + (failure ? " critical" : ""), titleCase(item.event)),
+      h("span", "flow-event-meta", "#" + item.id, agent && " · Agent " + agent),
+      h("span", "flow-event-meta", showTime(item.timestamp))
+    ], () => showEvent(item.id), "flow-event");
+    return control;
+  };
+  const eventList = items => h("ul", "flow-records", items.map(item => h("li", "", eventButton(item))));
+  const flow = h("ol", "event-flow", EVENT_STAGES.map((stage, index) => {
+    const records = stages[index];
+    const priority = item => /failed|rejected|ignored/.test(item.event) ? 0 : FLOW_MILESTONES.has(item.event) ? 1 : 2;
+    const visible = [...records].sort((a, b) => priority(a) - priority(b));
+    return h("li", "flow-stage",
+      h("div", "flow-stage-head", h("span", "flow-glyph", icon(stage.glyph)),
+        h("h3", "", stage.title), h("span", "flow-count", number(records.length))),
+      records.length ? eventList(visible.slice(0, 3)) : h("p", "flow-empty", "No matching events"),
+      visible.length > 3 && rawDirectory("Show " + number(visible.length - 3) + " more", eventList(visible.slice(3))));
+  }));
+  return h("div", "stack", flow, other.length > 0 && h("section", "flow-other",
+    h("h3", "", "Other journal activity"),
+    h("p", "meta", "Setup, checkpoints, or events spanning multiple stages."),
+    eventList(other.slice(0, 4)),
+    other.length > 4 && rawDirectory("Show " + number(other.length - 4) + " more", eventList(other.slice(4)))));
+}
+
 async function eventView(root, params) {
   const result = await read("/context/events", {limit: 30, before: params.get("before"), details: false});
   if (!root.isConnected) return;
-  const filter = select([["", "All event types"], ...[...new Set(result.events.map(item => item.event))].map(key => [key, titleCase(key)])]);
+  const events = result.events.slice().reverse();
+  const filter = select([["", "All event types"], ...[...new Set(events.map(item => item.event))].map(key => [key, titleCase(key)])], params.get("type"));
+  let view = params.get("view") === "list" ? "list" : "flow";
   const log = h("div", "stack");
-  function displayLog() {
-    log.replaceChildren(rows(result.events.slice().reverse().filter(item => !filter.value || item.event === filter.value),
-      eventRow, "No events in this page. A connected workspace records version, assessment, and remediation activity."));
+  const note = h("p", "meta");
+  const paging = h("div", "actionline");
+  const toggle = h("div", "actionline");
+  toggle.setAttribute("role", "group");
+  toggle.setAttribute("aria-label", "Timeline view");
+  const modes = [["flow", "Flow chart"], ["list", "Chronological list"]].map(([key, label]) => {
+    const control = button(label, () => { view = key; applyView(); });
+    toggle.append(control);
+    return [key, control];
+  });
+  function applyView() {
+    params.set("view", view);
+    if (filter.value) params.set("type", filter.value);
+    else params.delete("type");
+    history.replaceState(null, "", "#events?" + params.toString());
+    displayLog();
   }
-  filter.addEventListener("change", displayLog);
+  function displayLog() {
+    for (const [key, control] of modes) control.setAttribute("aria-pressed", String(view === key));
+    const matching = events.filter(item => !filter.value || item.event === filter.value);
+    note.textContent = view === "flow" ?
+      "Arrows show the usual workflow. Each stage groups events from this page, which may contain several runs." :
+      "Newest events first. Event IDs show the exact recorded order.";
+    log.replaceChildren(matching.length && view === "flow" ? eventFlow(matching) :
+      rows(matching, eventRow, "No matching events on this page. Check the filters or open a workspace with a recorded journal."));
+    paging.replaceChildren(...[
+      params.get("before") && link("Latest events", "events", {view}),
+      result.next_before && link("Older events", "events", {before: result.next_before, view})
+    ].filter(Boolean));
+  }
+  filter.addEventListener("change", applyView);
   root.replaceChildren(heading("Event Timeline", "The audit journal records what happened and when. Select an entry to inspect its original details."),
-    panel("Recorded events", "Newest events first. Filters apply to the current page.", h("div", "stack",
-      field("Event type", filter), log, h("div", "actionline",
-        params.get("before") && link("Latest events", "events"),
-        result.next_before && link("Older events", "events", {before: result.next_before})))));
+    panel("Recorded events", "Filters apply to the current page.", h("div", "stack",
+      h("div", "timeline-controls", toggle, field("Event type", filter)), note, log, paging)));
   displayLog();
 }
 
