@@ -18,6 +18,7 @@ FIELDS = {
     CTX.definedIn, CTX.atLine, CTX.sourceColumn, CTX.sourceXPath, CTX.sourcePage,
     CTX.sourceSection, CTX.sourceHash, CTX.extractionMethod, CTX.extractedBy, CTX.supportType, CTX.sourceRepository,
     RDF.value, RDF.subject, RDF.predicate, RDF.object,
+    CTX.relationshipLabel,
 }
 REQUIRED = {PROV.wasGeneratedBy, PROV.atTime, PROV.hadPrimarySource,
             CTX.sourceLocation, CTX.confidence, CTX.factType}

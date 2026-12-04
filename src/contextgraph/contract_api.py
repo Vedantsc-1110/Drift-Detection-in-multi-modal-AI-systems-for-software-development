@@ -6,13 +6,14 @@ import re
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from pyoxigraph import Literal
 
 from .monitoring import attach_monitoring, current_version, public_graphs
 from .query_budget import QueryBudget
+from .graph_edges import graph_edges
 from .workbench import attach_workbench
 
 DASHBOARD_PATH = Path(__file__).resolve().parent.parent.parent / "dashboard" / "index.html"
@@ -157,8 +158,8 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
         return " ".join(map(_iri, [graph] if graph else sources()))
 
     @app.get("/", include_in_schema=False)
-    def home():
-        return RedirectResponse("/command-center")
+    def home(request: Request):
+        return RedirectResponse(request.scope.get("root_path", "") + "/command-center")
 
     @app.get("/graph/summary")
     def graph_summary():
@@ -333,11 +334,7 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
         if node_ids:
             edge_rows = store.sparql(_edges_query(sorted(node_ids), visible))
             truncated |= len(edge_rows) > EDGE_LIMIT
-            for row in edge_rows[:EDGE_LIMIT]:
-                if row["to"] in node_ids:
-                    edges.append({"from": row["from"], "to": row["to"],
-                                  "label": row["p"].rsplit("/", 1)[-1].rsplit("#", 1)[-1],
-                                  "predicate": row["p"], "graph": row.get("g") or graph})
+            edges = graph_edges(store, PREFIXES, [row for row in edge_rows[:EDGE_LIMIT] if row["to"] in node_ids])
         return {"nodes": nodes, "edges": edges, "truncated": truncated}
 
     @app.get("/node")
@@ -373,7 +370,7 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
         query = PREFIXES + """PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
           SELECT ?record ?predicate ?object ?partition ?source ?location ?extractor ?time
                  ?confidence ?factType ?line ?xpath ?page ?section ?bridgeStatus
-                 ?supportType ?modelId ?originalConfidence ?sourceHash WHERE {
+                 ?supportType ?modelId ?originalConfidence ?sourceHash ?relationshipLabel WHERE {
             VALUES ?partition { %s }
             GRAPH ?partition {
               ?record a rdf:Statement ; rdf:subject %s ; rdf:predicate ?predicate ; rdf:object ?object .
@@ -393,6 +390,7 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
               OPTIONAL { ?record ctx:modelId ?modelId }
               OPTIONAL { ?record ctx:originalConfidence ?originalConfidence }
               OPTIONAL { ?record ctx:sourceHash ?sourceHash }
+              OPTIONAL { ?record ctx:relationshipLabel ?relationshipLabel }
             }
           } ORDER BY ?record ?partition LIMIT 200""" % (scope, _iri(subject), match)
         rows = store.sparql(query)

@@ -10,6 +10,8 @@ from fastapi import HTTPException, Query
 from fastapi.responses import FileResponse
 from pyoxigraph import Literal
 
+from .graph_edges import graph_edges
+
 EVALUATION = Path(__file__).resolve().parents[2] / "evaluation" / "final-research"
 SOURCE_PATTERN = """{
   ?subject (prov:hadPrimarySource|ctx:definedIn) ?source .
@@ -20,7 +22,8 @@ SOURCE_PATTERN = """{
 FILTER(isIRI(?subject) && isIRI(?source))
 """
 TEXT_TYPES = {".java", ".groovy", ".xml", ".py", ".yaml", ".yml", ".md", ".txt",
-              ".gradle", ".ftl", ".json", ".adoc"}
+              ".gradle", ".ftl", ".json", ".adoc", ".js", ".jsx", ".ts", ".tsx",
+              ".html", ".css", ".sql", ".go", ".rs", ".rb", ".php", ".toml", ".properties"}
 DOCUMENT_TYPES = {".pdf": "application/pdf",
                   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 
@@ -187,6 +190,5 @@ def attach_workbench(app, store, prefixes, browse_values, iri, edge_props, sourc
             nodes.setdefault(subject, {"id": subject, "label": label, "class": row["class"],
                                        "graph": row["g"], "confidence": row["confidence"], "factType": row["ft"]})
         return {"nodes": list(nodes.values()), "truncated": len(edges) > 60 or len(descriptions) == 300,
-                "edges": [{"from": edge["from"], "to": edge["to"], "predicate": edge["p"],
-                           "label": edge["p"].rsplit("/", 1)[-1], "graph": edge["g"]}
-                          for edge in edges[:60] if edge["from"] in nodes and edge["to"] in nodes]}
+                "edges": graph_edges(store, prefixes, [
+                    edge for edge in edges[:60] if edge["from"] in nodes and edge["to"] in nodes])}

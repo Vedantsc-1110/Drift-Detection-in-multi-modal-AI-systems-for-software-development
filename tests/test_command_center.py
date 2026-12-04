@@ -100,6 +100,14 @@ def test_command_center_browser_with_git_demo(tmp_path):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel=os.environ.get("PLAYWRIGHT_CHANNEL", "msedge"))
             page = browser.new_page(viewport={"width": 1440, "height": 980})
+            page.add_init_script("""
+                window.dependencyLabelsDrawn = 0;
+                const drawText = CanvasRenderingContext2D.prototype.fillText;
+                CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+                    if (text === "depends on") window.dependencyLabelsDrawn++;
+                    return drawText.call(this, text, ...args);
+                };
+            """)
             problems = []
             page.on("pageerror", lambda problem: problems.append(str(problem)))
             page.goto(url)
@@ -115,6 +123,13 @@ def test_command_center_browser_with_git_demo(tmp_path):
             expect(page.get_by_role("heading", name="Extracted entities")).to_be_visible()
             page.get_by_role("link", name="Knowledge Graph", exact=True).click()
             expect(page.locator(".graph canvas")).to_be_visible()
+            labels = page.get_by_role("button", name="Relationship labels")
+            expect(labels).to_have_attribute("aria-pressed", "true")
+            page.wait_for_function("window.dependencyLabelsDrawn > 0")
+            labels.click()
+            expect(labels).to_have_attribute("aria-pressed", "false")
+            labels.click()
+            expect(labels).to_have_attribute("aria-pressed", "true")
             select = page.get_by_label("Focus on related neighbors")
             option = select.locator("option").nth(1).get_attribute("value")
             select.select_option(option)

@@ -78,7 +78,8 @@ def _source_directory(value):
 
 class Orchestrator:
     def __init__(self, registry, repo_path, state_dir, *, seed_path=None, shapes=None, notifier=None,
-                 documents_dir=None, partitions_dir=None, semantic_documents=False, semantic_router=None):
+                 documents_dir=None, partitions_dir=None, semantic_documents=False, semantic_router=None,
+                 include_file_inventory=False):
         self.registry = registry
         self.repo = Repo(repo_path)
         if self.repo.bare:
@@ -91,6 +92,7 @@ class Orchestrator:
         if semantic_documents and not self.sources["documents_dir"]:
             raise ValueError("semantic document extraction requires documents_dir")
         self.semantic_router = semantic_router
+        self.include_file_inventory = include_file_inventory
         self.events = registry.events
         self.notifier = notifier if notifier is not None else LocalNotifier()
         self.artifacts = self.journal.directory / "artifacts"
@@ -114,7 +116,8 @@ class Orchestrator:
         started = perf_counter()
         try:
             cache, summary, seed = extract_commit(commit, previous_cache, seed_path=self.seed_path,
-                                                      timestamp=now, **self.sources)
+                                                   timestamp=now, include_file_inventory=self.include_file_inventory,
+                                                   **self.sources)
             graph = _turtle(seed) if seed else Graph()
         except (ValueError, SyntaxError) as exc:
             raise CandidateRejected(str(exc)) from exc
@@ -123,7 +126,7 @@ class Orchestrator:
         parent = self.registry._graph(REGISTRY).value(STATE, CTX.currentGroundTruth)
         base = {"commit_sha": commit.hexsha, "repository": str(self.root), "trigger": event,
                 "store": str(self.registry.store.path.resolve()), "seed_path": self.seed_path, **self.sources,
-                "semantic_documents": self.semantic_documents,
+                "semantic_documents": self.semantic_documents, "file_inventory": self.include_file_inventory,
                 "last_valid_commit": commit.hexsha,
                 "parent_graph": str(parent) if parent else None, "created_at": now, "extraction": summary}
         if previous_cache and not (summary["processed"] or summary["removed"] or summary["seed_changed"]):
@@ -262,6 +265,8 @@ class Orchestrator:
             raise ValueError("orchestration state uses a different document or partition source directory")
         if row.get("semantic_documents", False) != self.semantic_documents:
             raise ValueError("orchestration state uses a different semantic document mode")
+        if row.get("file_inventory", False) != self.include_file_inventory:
+            raise ValueError("orchestration state uses a different file inventory mode")
 
     def run(self, revision="HEAD", *, trigger="manual", labels=None, proposed=None, intent_shapes=None):
         """Process one commit, or an ordered first-parent backlog through the requested commit."""

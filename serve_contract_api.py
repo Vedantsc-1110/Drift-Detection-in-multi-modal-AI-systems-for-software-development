@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from contextgraph.contract_api import create_app
 from contextgraph.contract_store import ContractStore, GRAPH_FILES
+from contextgraph.project_import import DEFAULT_IMPORT_LIMITS, ImportLimits, ProjectImports, attach_imports
 
 LOADS = (("structural.ttl", "urn:ofbiz_structural"), ("airflow.ttl", "urn:airflow"),
          ("semantic.ttl", "urn:ofbiz_semantic"), ("cuad.ttl", "urn:cuad"),
@@ -43,9 +44,14 @@ def load_data(store: ContractStore, directory: Path, *, bulk=False) -> dict[str,
     return loaded
 
 
-def serve(app, port):
+def serve(app, port, *, projects_dir, query_timeout, import_limits):
+    imports = ProjectImports(projects_dir, create_app, query_timeout=query_timeout, limits=import_limits)
+    attach_imports(app, imports)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    finally:
+        imports.close()
 
 
 def main():
@@ -53,6 +59,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--data", type=Path, help="Directory containing contract .ttl outputs")
     source.add_argument("--demo", action="store_true", help="Load curated API test fixtures")
+    source.add_argument("--empty", action="store_true", help="Start with an empty workspace for GitHub imports")
     source.add_argument("--context-store", type=Path, help="Open an initialized agent-context Oxigraph store")
     parser.add_argument("--intent-shapes", type=Path, help="Optional SHACL shapes for proposed agent code")
     parser.add_argument("--orchestrate-repo", type=Path, help="Git repository to assess in the server process")
@@ -71,7 +78,19 @@ def main():
                         help="Label a versioned store as generated demonstration data")
     parser.add_argument("--query-timeout", type=float, default=5.0,
                         help="Read-only SPARQL deadline in seconds, at most 120 (default: 5)")
+    parser.add_argument("--projects-dir", type=Path, default=Path(".tools/project-imports"),
+                        help="Local storage for GitHub imports (default: .tools/project-imports)")
+    parser.add_argument("--import-max-files", type=int, default=DEFAULT_IMPORT_LIMITS.max_files,
+                        help="Maximum Git tree entries per GitHub import (default: %(default)s)")
+    parser.add_argument("--import-max-total-mib", type=int, default=DEFAULT_IMPORT_LIMITS.max_total_mib,
+                        help="Maximum combined tracked file size per GitHub import in MiB (default: %(default)s)")
+    parser.add_argument("--import-max-file-mib", type=int, default=DEFAULT_IMPORT_LIMITS.max_file_mib,
+                        help="Maximum size of a single file in MiB (default: %(default)s)")
     args = parser.parse_args()
+    try:
+        import_limits = ImportLimits(args.import_max_files, args.import_max_total_mib, args.import_max_file_mib)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.source_root is not None and not args.source_root.is_dir():
         parser.error("--source-root must be an existing directory")
     if args.demo_context and not args.context_store:
@@ -140,22 +159,25 @@ def main():
             serve(create_app(store, data_info={"mode": "demo"} if args.demo_context else None,
                              context_registry=registry, intent_shapes=shapes,
                              orchestrator=engine, lifespan=lifecycle, query_timeout=args.query_timeout,
-                             source_root=args.source_root), args.port)
+                             source_root=args.source_root), args.port,
+                  projects_dir=args.projects_dir, query_timeout=args.query_timeout, import_limits=import_limits)
         finally:
             store.close()
         return
 
-    data = (Path(__file__).resolve().parent / "tests/fixtures/contract/api" if args.demo else args.data).resolve()
+    data = (Path(__file__).resolve().parent / "tests/fixtures/contract/api" if args.demo else
+            args.data.resolve() if args.data else None)
     fixture_root = Path(__file__).resolve().parent / "tests/fixtures"
-    mode = "demo" if args.demo or data.is_relative_to(fixture_root) else "local"
+    mode = "demo" if data and data.is_relative_to(fixture_root) else "local"
     with TemporaryDirectory(prefix="context-atlas-") as directory:
         store = ContractStore(Path(directory) / "quads")
         try:
-            loaded = load_data(store, data, bulk=True)
+            loaded = load_data(store, data, bulk=True) if data else {}
             print(f"Loaded {store.count()} triples across {len(loaded)} graphs ({mode}).")
             print(f"Open http://127.0.0.1:{args.port}/command-center")
-            serve(create_app(store, data_info={"mode": mode, "source": str(data)},
-                             query_timeout=args.query_timeout, source_root=args.source_root), args.port)
+            serve(create_app(store, data_info={"mode": mode, "source": str(data) if data else "Empty workspace"},
+                             query_timeout=args.query_timeout, source_root=args.source_root), args.port,
+                  projects_dir=args.projects_dir, query_timeout=args.query_timeout, import_limits=import_limits)
         except (ValueError, SyntaxError) as exc:
             parser.error(str(exc))
         finally:

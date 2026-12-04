@@ -31,6 +31,7 @@ function element(tag, text, className) {
 }
 function localName(value) { return String(value || "Unknown").split(/[\/#]/).pop(); }
 function readable(value) { return localName(value).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase(); }
+function relationshipName(edge) { return edge.displayLabel || readable(edge.label); }
 function percent(value) { return value !== undefined && value !== null && value !== "" && Number.isFinite(Number(value)) ? `${Math.round(Number(value) * 100)}%` : "Unavailable"; }
 function nodeById(id) { return currentPayload.nodes.find(node => node.id === id) || { id, label: localName(id) }; }
 function nodeType(node) { return localName((node.classes || [node.class])[0]); }
@@ -43,7 +44,8 @@ function message(title, body, retry = false) {
   $("retry").hidden = !retry;
 }
 async function getJSON(url, signal) {
-  const response = await fetch(url, { signal, cache: "no-store", headers: { Accept: "application/json" } });
+  const scope = location.pathname.match(/^(\/projects\/[0-9a-f]{32})(?:\/|$)/)?.[1] || "";
+  const response = await fetch(scope + url, { signal, cache: "no-store", headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error(`Request failed (${response.status})`);
   return response.json();
 }
@@ -151,8 +153,8 @@ async function selectNode(uri, focus = false, emphasize = true) {
       const incoming = edge.to === uri;
       const target = nodeById(incoming ? edge.from : edge.to);
       const button = element("button", undefined, "node-link"); button.type = "button";
-      button.append(element("span", `${incoming ? "←" : "→"} ${readable(edge.label)}`, "connection-label"), element("strong", target.label, "connection-target"));
-      button.setAttribute("aria-label", `${incoming ? "Incoming" : "Outgoing"} relationship: ${readable(edge.label)}, ${target.label}. Inspect relationship.`);
+      button.append(element("span", `${incoming ? "←" : "→"} ${relationshipName(edge)}`, "connection-label"), element("strong", target.label, "connection-target"));
+      button.setAttribute("aria-label", `${incoming ? "Incoming" : "Outgoing"} relationship: ${relationshipName(edge)}, ${target.label}. Inspect relationship.`);
       button.addEventListener("click", () => showEdge(edge)); relationships.append(button);
     }
     panel.append(relationships);
@@ -197,7 +199,7 @@ function showEdge(edge) {
   const header = element("div", undefined, "inspect-header");
   header.append(element("span", "Recorded arrow", "inspect-type"), element("h3", "Relationship")); panel.replaceChildren(header);
   const path = element("div", undefined, "relationship-path");
-  path.append(element("strong", from.label), element("span", `↓ ${readable(edge.label)}`), element("strong", to.label)); panel.append(path);
+  path.append(element("strong", from.label), element("span", `↓ ${relationshipName(edge)}`), element("strong", to.label)); panel.append(path);
   const evidence = inspectSection("Relationship evidence");
   appendDetails(evidence, [["Recorded predicate", edge.label], ["Relationship graph", graphNames[edge.graph] || edge.graph]]); panel.append(evidence);
   const endpoints = inspectSection("Explore endpoints");
@@ -338,7 +340,7 @@ function paintGraph() {
         borderWidth: 2, borderWidthSelected: 3, shadow: { enabled: primary, color: "rgba(70,125,235,0.14)", size: 18, x: 0, y: 0 } };
     });
     graphNodes = new vis.DataSet(nodes);
-    graphEdges = new vis.DataSet(currentPayload.edges.map((edge, index) => ({ id: `e${index}`, from: edge.from, to: edge.to, label: readable(edge.label) })));
+    graphEdges = new vis.DataSet(currentPayload.edges.map((edge, index) => ({ id: `e${index}`, from: edge.from, to: edge.to, label: relationshipName(edge) })));
     network = new vis.Network($("graph"), { nodes: graphNodes, edges: graphEdges }, {
       autoResize: true, layout: { randomSeed: 42, improvedLayout: false },
       interaction: { hover: true, dragNodes: true, dragView: true, zoomView: true, keyboard: { enabled: true, bindToWindow: false }, tooltipDelay: 250, hoverConnectedEdges: false },
