@@ -1,7 +1,7 @@
-import {compactGraph, family, localName, mountGraph, neighborhood, words} from "./command-graph.js";
+import {compactGraph, family, localName, mountGraph, neighborhood, relationshipName, words} from "./command-graph.js";
 
 const NAV = [
-  ["Workspace", [["overview", "Overview", "grid"], ["sources", "Source Explorer", "file"],
+  ["Workspace", [["overview", "Overview", "grid"], ["import", "Import project", "branch"], ["sources", "Source Explorer", "file"],
     ["extraction", "Extraction Studio", "layers"], ["graph", "Knowledge Graph", "graph"]]],
   ["Operations", [["agents", "Agent Monitoring", "users"], ["drift", "Drift Detection", "pulse"],
     ["impact", "Impact Analysis", "route"], ["remediation", "Remediation Center", "shield"],
@@ -24,6 +24,7 @@ const ICONS = {
 };
 const $ = id => document.getElementById(id);
 const ws = $("workspace");
+const workspaceBase = location.pathname.match(/^(\/projects\/[0-9a-f]{32})(?:\/|$)/)?.[1] || "";
 let controllers = [];
 let activeRoute;
 let stream;
@@ -126,8 +127,10 @@ function form(children, submitted, label = "Apply filters") {
   node.addEventListener("submit", event => { event.preventDefault(); submitted(); });
   return node;
 }
-async function read(path, params) {
-  const response = await fetch(query(path, params), {headers: {Accept: "application/json"}});
+async function read(path, params, {shared = false, ...options} = {}) {
+  const response = await fetch(query((shared ? "" : workspaceBase) + path, params), {
+    ...options, headers: {Accept: "application/json", ...options.headers}
+  });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(typeof body.detail === "string" ? body.detail : "Request returned " + response.status);
@@ -137,11 +140,12 @@ async function read(path, params) {
 function ready() {
   shared ||= Promise.all([read("/graph/summary"), read("/context/overview")]).then(([summary, overview]) => {
     const mode = summary.mode === "demo" ? [overview.stream_available ? "Git demonstration" : "Fixture demo", "warn"] :
-      overview.stream_available ? ["Recorded workspace", "good"] : ["Local graph", "info"];
+      summary.mode === "github" ? ["GitHub workspace", "good"] :
+        overview.stream_available ? ["Recorded workspace", "good"] : ["Local graph", "info"];
     $("workspace-mode").textContent = mode[0];
     $("workspace-mode").className = "status-pill " + mode[1];
     if (overview.stream_available && !stream && "EventSource" in window) {
-      stream = new EventSource("/context/stream?after=" + overview.latest_event_id);
+      stream = new EventSource(workspaceBase + "/context/stream?after=" + overview.latest_event_id);
       stream.onopen = () => { $("workspace-mode").title = "Event feed connected"; };
       stream.onerror = () => { $("workspace-mode").title = "Event feed reconnecting"; };
       stream.onmessage = () => {
@@ -212,7 +216,7 @@ function showNode(id, graph = "", label = "") {
       link("Find in graph", "graph", {focus: id, graph}),
       node?.source && link("Open source", "sources", {source: node.source, graph}));
     const witnessActions = rows(witnesses.assertions, w => row(
-      words(w.predicate), [w.source, w.location].filter(Boolean).join(" · "),
+      w.relationshipLabel || words(w.predicate), [w.source, w.location].filter(Boolean).join(" · "),
       () => showWitness(w), "file"), "No statement-level witnesses are available in this graph.");
     return h("div", "stack", h("p", "meta", id), node && facts([
       ["Entity type", words(node.class)], ["Extraction method", node.ft],
@@ -222,7 +226,7 @@ function showNode(id, graph = "", label = "") {
   });
 }
 function showWitness(w) {
-  inspect(words(w.predicate), () => h("div", "stack",
+  inspect(w.relationshipLabel || words(w.predicate), () => h("div", "stack",
     h("p", "", "This record identifies the extractor, source and location that support a stored statement."),
     facts([["Object", w.object], ["Support type", w.supportType], ["Bridge status", w.bridgeStatus],
       ["Confidence", pct(w.confidence)], ["Original confidence", pct(w.originalConfidence)],
@@ -232,7 +236,7 @@ function showWitness(w) {
     w.source && link("Open source", "sources", {source: w.source, graph: w.partition})));
 }
 function showEdge(edge) {
-  inspect(words(edge.predicate || edge.label), async () => {
+  inspect(relationshipName(edge), async () => {
     const result = edge.predicate ? await read("/assertions", {subject: edge.from, object: edge.to,
       graph: edge.graph, predicate: edge.predicate}) : {assertions: []};
     return h("div", "stack", facts([["From", edge.from], ["To", edge.to],
@@ -240,7 +244,7 @@ function showEdge(edge) {
     edge.note && h("p", "", edge.note),
     h("div", "actionline", button("Inspect source entity", () => showNode(edge.from, edge.graph)),
       button("Inspect target entity", () => showNode(edge.to, edge.graph))),
-    rows(result.assertions, item => row(words(item.predicate), item.location, () => showWitness(item)),
+    rows(result.assertions, item => row(item.relationshipLabel || words(item.predicate), item.location, () => showWitness(item)),
       "There is no statement-level witness in this graph for this edge."));
   });
 }
@@ -288,8 +292,10 @@ async function overviewView(root) {
         "layers"), "") : null);
   root.replaceChildren(
     h("section", "hero", heading("Context Drift Command Center",
-      "AI agents can keep working from outdated code or requirements when a teammate makes a change. Trace what changed, who is affected, and how to recover."),
-    link("Inspect knowledge graph", "graph", {}, true)),
+      "AI agents can keep working from outdated code or requirements when a teammate makes a change. Trace what changed, who is affected, and how to recover.",
+      summary.mode === "github" ? summary.source : null),
+    h("div", "actionline", link("Import GitHub repo", "import", {}, !summary.graphs.length),
+      link("Inspect knowledge graph", "graph", {}, Boolean(summary.graphs.length)))),
     h("div", "metrics",
       metric("Context version", versionTitle, current ? "The published context agents can work from." : "No published version linked to this graph.", "branch", "drift", "info"),
       metric("Graph entities", number(overview.statistics.entities), "Identified code, workflow, and business objects.", "graph", "graph"),
@@ -346,7 +352,7 @@ async function sourcesView(root, params) {
         item.document_download ? h("p", "", "Open the registered PDF or DOCX using the local document download.") :
           empty("Full source content is unavailable. Local previews require a configured source root and a matching file.");
       const download = item.document_download ? h("a", "button", "Download local document") : null;
-      if (download) download.href = query("/workbench/document", {source, graph: selectedGraph.value});
+      if (download) download.href = query(workspaceBase + "/workbench/document", {source, graph: selectedGraph.value});
       detail.replaceChildren(h("h3", "", fileLabel(item.source)), h("p", "meta", item.source), contents,
         ...(download ? [download] : []),
         item.excerpt && h("div", "", h("h3", "", "Recorded excerpt"), h("pre", "", item.excerpt)),
@@ -419,7 +425,7 @@ async function extractionView(root, params) {
       panel("Visible relationships", data.edges.length > 25 ?
         "First 25 relationships in this result. Narrow the filters to inspect a smaller set." :
         "Connections between entities included in this result. Select a relationship for source evidence.",
-        rows(data.edges.slice(0, 25), edge => row(words(edge.label),
+        rows(data.edges.slice(0, 25), edge => row(relationshipName(edge),
           words(edge.from) + " → " + words(edge.to), () => showEdge(edge), "route"),
         "No relationships connect the visible entities."))),
       panel("Named graph partitions", "Each partition groups records by source or version. Triple counts include stored evidence.", h("div",
@@ -447,22 +453,35 @@ async function graphView(root, params) {
   const payload = await read("/graph/nodes", {graph: graph.value, factType: method.value,
     confidence: band.value, search: term.value, source: sourceFilter.value});
   if (!root.isConnected) return;
-  const viewport = h("div", "graph");
+  const viewport = h("div", "graph spacious");
   viewport.setAttribute("role", "region");
   viewport.setAttribute("aria-label", "Interactive knowledge graph");
   const shown = h("p", "meta");
+  const edgeNote = h("p", "empty");
+  edgeNote.hidden = true;
   const directory = h("div", "stack");
   let current = payload;
   let network;
-  let labels = payload.edges.length <= 150;
+  let labels = true;
+  let showIsolated = false;
   const renderGraph = data => {
     network?.destroy();
     controllers = controllers.filter(item => item !== network);
     viewport.replaceChildren();
     current = data;
-    shown.textContent = number(data.nodes.length) + " entities · " + number(data.edges.length) + " relationships" +
+    const linked = new Set(data.edges.flatMap(edge => [edge.from, edge.to]));
+    const isolated = linked.size ? data.nodes.length - linked.size : 0;
+    const visible = !showIsolated && isolated ? data.nodes.filter(node => linked.has(node.id)) : data.nodes;
+    const hidden = data.nodes.length - visible.length;
+    isolatedButton.disabled = isolated === 0;
+    shown.textContent = number(visible.length) + " visible entities · " + number(data.edges.length) + " relationships" +
+      (hidden ? " · " + number(hidden) + " isolated entities hidden" : "") +
       (data.truncated ? " · Bounded view" : "");
-    network = safeGraph(root, viewport, data, {onNode: openNode, onEdge: showEdge, labels});
+    edgeNote.hidden = !data.nodes.length || Boolean(data.edges.length);
+    edgeNote.textContent = data.truncated ?
+      "No relationships connect the entities in this bounded view. Search for a specific file or focus its neighborhood." :
+      "No extracted relationship connects the entities shown here. Try broadening the filters or focusing a file’s neighborhood.";
+    network = safeGraph(root, viewport, {...data, nodes: visible}, {onNode: openNode, onEdge: showEdge, labels});
     directory.replaceChildren(entityTable(data.nodes));
   };
   let focusSequence = 0;
@@ -472,9 +491,15 @@ async function graphView(root, params) {
     renderGraph(current);
   });
   labelButton.setAttribute("aria-pressed", String(labels));
+  const isolatedButton = button("Show isolated nodes", () => {
+    showIsolated = !showIsolated;
+    isolatedButton.setAttribute("aria-pressed", String(showIsolated));
+    renderGraph(current);
+  });
+  isolatedButton.setAttribute("aria-pressed", "false");
   const camera = h("div", "graph-tools",
     button("Zoom in", () => network?.zoom(1.25)), button("Zoom out", () => network?.zoom(.8)),
-    button("Fit graph", () => network?.fit()), labelButton,
+    button("Fit graph", () => network?.fit()), labelButton, isolatedButton,
     button("Reset focus", () => { focusSequence++; renderGraph(payload); }));
   const nodes = select([["", "Choose an entity"], ...payload.nodes.map(node => [node.id, node.label])], params.get("focus"));
   const searchScoped = Boolean(term.value || sourceFilter.value || method.value !== "both" || band.value !== "all");
@@ -494,10 +519,10 @@ async function graphView(root, params) {
   }
   camera.append(field("Focus on related neighbors", nodes),
     button("Focus neighborhood", () => focusGraph(nodes.value)));
-  const content = h("div", "stack", viewport, shown, camera, legend(),
+  const content = h("div", "stack", camera, viewport, shown, edgeNote, legend(),
     rawDirectory("Entity directory", directory));
   root.replaceChildren(heading("Knowledge Graph", "Entities are things the system knows about. Arrows show recorded relationships. Drag to explore or use the entity directory."),
-    panel("Graph workspace", "Historical versions and checkpoints can be opened from their records.",
+    panel("Graph workspace", "Connected groups are spread into columns. Isolated entities remain in the directory.",
       h("div", "", form([field("Search", term, true), field("Graph", graph), field("Method", method),
         field("Confidence", band), field("Source", sourceFilter)],
         () => navTo("graph", {graph: graph.value, method: method.value, confidence: band.value,
@@ -848,7 +873,99 @@ async function evaluationView(root) {
         reviewRow("Strict graph validation", strict.validation.shacl_conforms ? "The strict reference fixture passed SHACL." :
           "The strict reference fixture failed SHACL graph constraints.")))));
 }
-const VIEWS = {overview: overviewView, sources: sourcesView, extraction: extractionView, graph: graphView,
+const IMPORT_STAGES = {
+  queued: "Waiting to start",
+  fetching: "Fetching the default GitHub branch",
+  extracting: "Extracting and validating the knowledge graph",
+  ready: "Knowledge graph ready",
+  failed: "Import failed"
+};
+
+function importView(root) {
+  const url = h("input");
+  url.type = "url";
+  url.placeholder = "https://github.com/owner/repository";
+  url.maxLength = 300;
+  url.required = true;
+  const submit = h("button", "button primary", "Generate knowledge graph", icon("arrow"));
+  submit.type = "submit";
+  const inputForm = h("form", "toolbar import-form", field("Public GitHub repository URL", url, true), submit);
+  const status = h("div", "stack");
+  status.setAttribute("aria-live", "polite");
+  const limitsNote = h("p", "meta");
+  const history = h("div", "stack", busy("Reading saved imports…"));
+  root.replaceChildren(
+    heading("Import a GitHub project", "Fetch the latest commit on a public repository’s default branch and build a separate context graph."),
+    h("div", "grid", panel("Repository", "Indexes committed files and extracts deeper structure where supported. The import reads source code without running it.",
+      h("div", "stack", inputForm, limitsNote, status)),
+    panel("Recent imports", "Reopen completed graphs or check an import in progress.", history)));
+
+  function showStatus(job) {
+    const statusText = IMPORT_STAGES[job.status] || job.status;
+    status.replaceChildren(job.status === "failed" ? error(job.error || statusText) :
+      h("div", "stack", tag(statusText, job.status === "ready" ? "good" : "info"),
+        h("p", "", job.repo),
+        job.files != null && h("p", "meta", number(job.files) + " regular files fetched"),
+        job.sources_processed != null && h("p", "meta", number(job.sources_processed) + " files indexed")));
+  }
+  async function follow(job, openWhenReady) {
+    try {
+      while (root.isConnected) {
+        showStatus(job);
+        if (job.status === "ready") {
+          if (openWhenReady) {
+            location.assign(job.workspace + "#graph");
+          } else status.append(workspaceLink(job));
+          return;
+        }
+        if (job.status === "failed") return;
+        await new Promise(resolve => setTimeout(resolve, 850));
+        if (root.isConnected) job = await read("/workbench/imports/" + job.id, {}, {shared: true});
+      }
+    } finally {
+      submit.disabled = false;
+    }
+  }
+  function workspaceLink(job) {
+    const anchor = h("a", "button", "Open graph", icon("arrow"));
+    anchor.href = job.workspace + "#graph";
+    return anchor;
+  }
+  async function refreshHistory() {
+    try {
+      const result = await read("/workbench/imports", {}, {shared: true});
+      if (!root.isConnected) return;
+      if (result.limits) {
+        const {max_files, max_total_mib, max_file_mib} = result.limits;
+        limitsNote.textContent = "Import limits · " + number(max_files) + " entries · " +
+          number(max_total_mib) + " MiB total · " + number(max_file_mib) + " MiB per file";
+      }
+      history.replaceChildren(rows(result.imports, job => row(job.repo,
+        (IMPORT_STAGES[job.status] || job.status) + " · " + showTime(job.created_at),
+        () => {
+          if (job.status === "ready") location.assign(job.workspace + "#graph");
+          else follow(job, false).catch(problem => status.replaceChildren(error(problem.message)));
+        }, "branch"), "No repositories have been imported."));
+    } catch (problem) {
+      if (root.isConnected) history.replaceChildren(error(problem.message, refreshHistory));
+    }
+  }
+  inputForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    status.replaceChildren(busy("Submitting repository…"));
+    try {
+      const job = await read("/workbench/imports", {}, {shared: true, method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify({url: url.value})});
+      await follow(job, true);
+      if (root.isConnected) refreshHistory();
+    } catch (problem) {
+      if (root.isConnected) status.replaceChildren(error(problem.message));
+    } finally { submit.disabled = false; }
+  });
+  refreshHistory();
+}
+const VIEWS = {overview: overviewView, import: importView, sources: sourcesView, extraction: extractionView, graph: graphView,
   agents: agentsView, drift: (root, params) => assessmentPage(root, params, "drift"),
   impact: (root, params) => assessmentPage(root, params, "impact"),
   remediation: (root, params) => assessmentPage(root, params, "remediation"), events: eventView,
@@ -913,6 +1030,7 @@ $("inspector").addEventListener("click", event => {
 window.addEventListener("hashchange", () => render(true));
 window.addEventListener("pagehide", () => stream?.close());
 navigation();
+if (workspaceBase) $("classic-link").href = workspaceBase + "/dashboard";
 updateNavigation();
 ready().catch(() => {});
 render(false);

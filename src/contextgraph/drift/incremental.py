@@ -156,13 +156,15 @@ def _parser_digest():
     return hashlib.sha256(b"".join(file.read_bytes() for file in files)).hexdigest()
 
 
-def extract_commit(commit, previous, *, seed_path=None, timestamp, documents_dir=None, partitions_dir=None):
+def extract_commit(commit, previous, *, seed_path=None, timestamp, documents_dir=None, partitions_dir=None,
+                   include_file_inventory=False):
     """Read fixed Git blobs and cache parser outputs by repository-relative path."""
     import tempfile
     from pathlib import PurePosixPath
 
     from ..contract_pipeline import EXTENSIONS, extract_source
     from ..contract_store import GRAPH_FILES
+    from ..parsers import js_modules
     from .document_facts import DOCUMENT_TYPES, extract_document
     from .change_detector import SOURCE_SUFFIXES
 
@@ -179,6 +181,8 @@ def extract_commit(commit, previous, *, seed_path=None, timestamp, documents_dir
                      {**GRAPH_FILES, "urn:bridges": "bridges.ttl"}.items()} if partitions_dir else {}
     extra = {name: item for name, item in inputs.items() if name in documents or name in source_graphs}
     eligible.update(extra)
+    if include_file_inventory:
+        eligible.update(inputs)
     repository = Path(commit.repo.working_tree_dir).resolve().as_uri()
     seed = inputs.get(seed_path) if seed_path else None
     if seed_path and seed is None:
@@ -211,20 +215,23 @@ def extract_commit(commit, previous, *, seed_path=None, timestamp, documents_dir
                 elif partition:
                     graph = data.decode("utf-8")
                     rdflib.Graph().parse(data=graph, format="turtle")
-                elif path.suffix.lower() in EXTENSIONS:
+                elif path.suffix.lower() in EXTENSIONS and (not scoped or _ofbiz_source(PurePosixPath(name))):
                     entry = extract_source(stage, path, source=data, digest=digest_file)
             except Exception as exc:
                 raise ValueError(f"extraction failed for {name}: {exc}") from exc
             if entry and any("recovered syntax errors" in message for message in entry["warnings"]):
                 raise ValueError(f"extraction failed for {name}: AST contains syntax errors")
             rows[name] = {"blob": blob.hexsha, "sha256": digest_file, "extraction": entry,
-                          "source": path.suffix.lower() in SOURCE_SUFFIXES, "extracted_at": timestamp}
+                          "source": include_file_inventory or path.suffix.lower() in SOURCE_SUFFIXES,
+                          "extracted_at": timestamp}
             if path.suffix.lower() == ".py":
                 try:
                     rows[name]["python_imports"] = python_imports(data)
                 except (SyntaxError, UnicodeError, LookupError) as exc:
                     warnings.append(f"Python import analysis failed ({type(exc).__name__})")
                     rows[name]["warnings"] = warnings
+            if path.suffix.lower() in js_modules.EXTENSIONS:
+                rows[name]["js_imports"] = js_modules.module_references(data, path.suffix.lower())
             if partition:
                 rows[name].update(partition=partition, rdf=graph, warnings=warnings)
             extracted.append(name)
@@ -248,6 +255,7 @@ def normalize_commit(root, cache, timestamp):
     from ..contract_pipeline import _resolve_references
     from ..contract_store import GRAPH_FILES
     from ..normalization import add_bridges
+    from ..parsers.js_modules import resolve_modules
     from ..triple_builder import build_graph, file_uri, route_filename
 
     hashes = {path: row["sha256"] for path, row in cache["files"].items()}
@@ -287,16 +295,25 @@ def normalize_commit(root, cache, timestamp):
                 triple = (module, CTX.hasCodeArtifact, artifact)
                 structural.add(triple)
                 observe(structural, triple, witness)
-    available = {path for path, row in cache["files"].items() if row["source"] and path.endswith(".py")}
-    for path in sorted(available):
+    files = {path for path, row in cache["files"].items() if row["source"]}
+    python_files = {path for path in files if path.endswith(".py")}
+    for path in sorted(files):
         row = cache["files"][path]
-        for target, line in resolve_python_imports(path, row.get("python_imports", []), available):
+        if path in python_files:
+            method = "python-ast-import"
+            links = ((target, line, "imports " + Path(target).name)
+                     for target, line in resolve_python_imports(path, row.get("python_imports", ()), python_files))
+        else:
+            method = "javascript-typescript-ast-import"
+            links = ((target, line, item["label"]) for item in row.get("js_imports", ())
+                     for target, line in resolve_modules(path, (item,), files))
+        for target, line, label in links:
             triple = (source_module(path), CTX.dependsOn, source_module(target))
             structural.add(triple)
             witness = evidence(CTX.GitExtractor, file_uri(path), times[path], 1.0, "deterministic",
-                               f"line {line}", atLine=line, sourceHash=row["sha256"])
+                               f"line {line}", atLine=line, sourceHash=row["sha256"], relationshipLabel=label)
             witness[CTX.sourceRepository] = URIRef(repository)
-            witness[CTX.extractionMethod] = Literal("python-ast-import")
+            witness[CTX.extractionMethod] = Literal(method)
             observe(structural, triple, witness)
     for row in cache["files"].values():
         if row.get("partition"):

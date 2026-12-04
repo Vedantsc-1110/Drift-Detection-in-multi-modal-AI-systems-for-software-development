@@ -6,7 +6,8 @@
   const detailControllers = new Map();
   const lists = new Map();
   const pendingEvents = new Set();
-  const base = "/context";
+  const scope = location.pathname.match(/^(\/projects\/[0-9a-f]{32})(?:\/|$)/)?.[1] || "";
+  const base = scope + "/context";
   const params = values => new URLSearchParams(values);
   const url = value => encodeURIComponent(value);
   const readableEvent = value => String(value || "").replaceAll("_", " ");

@@ -28,6 +28,16 @@ Open **http://127.0.0.1:8000/** for the Command Center. The demo creates a dispo
 
 Each demo run needs a fresh output directory. Use `python serve_contract_api.py --demo` for a labeled RDF fixture workspace with no recorded agent activity. **Evaluation** reads the published tests and benchmarks separately from the running workspace. [Command Center feature inventory](docs/COMMAND_CENTER_INVENTORY.md)
 
+## Import a GitHub project from the website
+
+```powershell
+python serve_contract_api.py --empty --port 8017
+```
+
+Open **http://127.0.0.1:8017/**, select **Import project**, paste a public `https://github.com/OWNER/REPOSITORY` URL, and select **Generate knowledge graph**. The importer fetches the latest commit on the default branch, runs structural extraction, validates and publishes the graph, then opens it in a separate workspace. The server must have Git and network access to GitHub. **Recent imports** reopens saved workspaces from `.tools/project-imports`.
+
+The import excludes private repositories, branch URLs, and repository execution. It indexes regular tracked files and extracts deeper facts where the source format is supported. It creates no agent profiles and makes no LLM calls. For a new project, push an initial commit with tracked files before importing it, or monitor a local Git checkout using the orchestration guide. [Import walkthrough and limits](docs/COMMAND_CENTER_USER_GUIDE.md#import-a-github-project) · [Local Git orchestration](docs/drift-orchestration.md)
+
 ## Prepare datasets and build context
 
 Use an unmodified Apache OFBiz 24.09.07 distribution and the original Atticus Project CUAD v1 JSON. The CUAD loader checks the pinned source digest. The repository includes enterprise document manifests and workflow fixtures. Keep them separate from real public corpus results.

@@ -99,6 +99,8 @@ a.metric:hover { border-color: #3e7087 }
 .row-sub { font-size: 11px; color: var(--muted); overflow-wrap: anywhere }
 .row-tail { color: var(--dim); font-size: 15px }
 .toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 9px; padding: 12px 0; margin: 0 }
+.import-form { align-items: stretch; flex-direction: column }
+.import-form input { max-width: 640px }
 label.field { display: grid; gap: 5px; min-width: 110px; flex: 1; font-size: 11px; color: var(--muted); font-weight: 650 }
 input, select { min-height: 36px; max-width: 100%; width: 100%; padding: 7px 8px; border: 1px solid #354966; border-radius: 8px; color: var(--text); background: #0b1526; font-size: 13px }
 input::placeholder { color: var(--dim) }
@@ -109,6 +111,8 @@ input::placeholder { color: var(--dim) }
 .error { color: var(--red) }
 .graph { height: clamp(340px, 53vh, 645px); background-color: #0b1526; background-image: radial-gradient(#273a567d 1px,transparent 1px); background-size: 18px 18px; border: 1px solid var(--line); border-radius: 11px; overflow: hidden; position: relative }
 .graph.compact { height: 297px; border-radius: 0; border-inline: 0 }
+.graph.spacious { height: clamp(420px, 66vh, 800px) }
+.graph-edge-hint { position: absolute; z-index: 1; inset-inline: 12px auto; bottom: 12px; max-width: calc(100% - 24px); padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 12px; overflow-wrap: anywhere; pointer-events: none }
 .graph:empty { display: grid; place-items: center }
 .graph-tools { display: flex; gap: 6px; align-items: center; margin-top: 10px; flex-wrap: wrap }
 .legend { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 12px 0; font-size: 11px; color: var(--muted) }

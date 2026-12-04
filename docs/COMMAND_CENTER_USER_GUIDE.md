@@ -7,6 +7,7 @@ Context Atlas helps you answer three questions after code, requirements, or anot
 ## Contents
 
 1. [Start here](#start-here)
+   - [Import a GitHub project](#import-a-github-project)
 2. [Navigation and shared controls](#navigation-and-shared-controls)
 3. [Overview](#1-overview)
 4. [Source Explorer](#2-source-explorer)
@@ -39,6 +40,30 @@ Context Atlas helps you answer three questions after code, requirements, or anot
 
 [Open the recorded FinPay assessment](http://127.0.0.1:8017/command-center#drift?event=22&agent=B). The event number is specific to the supplied running workspace. For a different run, select an assessment from the list.
 
+### Import a GitHub project
+
+1. Open **Import project** in the sidebar or select **Import GitHub repo** on Overview.
+2. Paste a public repository URL such as `https://github.com/owner/repository` into **Public GitHub repository URL**.
+3. Select **Generate knowledge graph**. The status shows when the job is queued, fetching the default branch, extracting and validating the graph, or ready.
+4. When the graph is ready, the browser opens **Knowledge Graph** for the imported project. Look for the **GitHub workspace** badge. Open **Source Explorer** to inspect indexed files or **Extraction Studio** to see saved facts.
+5. Use **Recent imports** to reopen a completed graph or check a running import. An import failure reports its reason without replacing another workspace.
+
+The importer reads the latest commit on the public repository's default branch using a shallow clone. The published context has that commit as its baseline. For newer changes, submit the repository again to create another workspace. The import indexes regular tracked files and adds deeper facts and relationships for supported formats. The import itself does not run builds, install dependencies, start agents, or call a model.
+
+JavaScript and TypeScript links come from literal relative imports, re-exports, and require calls that resolve to tracked files. External packages, configured aliases, and computed paths are outside this resolution. Re-import a repository to add these links to a graph generated before this support was available.
+
+Arrow names can show the imported symbols or the action recorded at the source line, such as `imports DashboardHome`, `loads styles App.css`, or `re-exports mode`. Click an arrow to read its canonical predicate and every recorded statement witness. Re-import older workspaces to record the more specific labels.
+
+The server must be able to reach GitHub. Paste the repository homepage URL without a branch path, access token, or query string. The defaults are 5,000 entries, 120 MiB total regular files, and 8 MiB per regular file. **Import project** shows the active limits and a rejected import reports which limits were exceeded. A greenfield repository needs a first pushed commit with tracked files. For a local project without a GitHub remote, use the local Git setup. [Local repository setup](drift-orchestration.md)
+
+To increase a limit, restart the server with `--import-max-files`, `--import-max-total-mib`, or `--import-max-file-mib` and submit the repository again. For example, this starts an import-only landing workspace with room for a larger Git tree. Use the same project import directory to keep access to existing imports.
+
+```powershell
+python serve_contract_api.py --empty --port 8017 --import-max-files 12000 --import-max-total-mib 550 --import-max-file-mib 100
+```
+
+If the excess size comes from a tracked virtual environment or generated build output, remove those entries from the branch you intend to import and add appropriate ignore rules. The importer reads the files tracked in the remote commit. Updating ignore rules alone does not remove files already tracked.
+
 ### Vocabulary you will see
 
 | Term | What it means |
@@ -67,6 +92,7 @@ Read the badge at the top of the site before interpreting the numbers.
 | **Fixture demo** | Curated RDF sample data for browsing the graph. Agent registration, assessments, patches, and event history are unavailable in this mode. |
 | **Local graph** | Extracted graphs opened from local Turtle files. Source and graph views work for the loaded partitions. Agent and version history require a versioned store. |
 | **Recorded workspace** | A connected context registry and event journal. The available activity depends on what that workspace has recorded. |
+| **GitHub workspace** | The published structural graph for a public repository import. It starts with its own version and event journal. Agent profiles require separate registration. |
 | **Connecting** or **Store unavailable** | The browser is loading data or could not reach the store. Use **Refresh workspace** and check the address if the state persists. |
 | **Offline evidence** in Evaluation | Published test and benchmark artifacts bundled with the project. The other views read data from your current workspace. |
 
@@ -179,7 +205,8 @@ Read an arrow from **From** to **To**. For example, `checkout → dependsOn → 
 | Drag a node | Reposition it in the current drawing. This is a visual interaction. |
 | **Zoom in** and **Zoom out** | Adjust the camera scale. You can use the canvas zoom gesture supported by your browser and device as well. |
 | **Fit graph** | Reframe the entities currently displayed. Use it after panning or zooming. |
-| **Relationship labels** | Toggle text drawn on arrows. Large graphs can start with labels off for readability. The relationship inspector is still available. |
+| **Relationship labels** | Show or hide arrow names. Labels start on. Hover an arrow to read the full source, relationship, and target, or select it to open the evidence inspector. |
+| **Show isolated nodes** | Show entities with no visible links. The canvas starts with connected entities when relationships exist. All matching entities remain in the directory, and the graph summary shows how many isolated entities are hidden. |
 | **Focus on related neighbors** and **Focus neighborhood** | Pick a node from the selector and show its nearby recorded connections. In a broad view, the server looks up directly connected incoming and outgoing edges in the selected graph. With search, method, confidence, or source filters active, focus uses the result already in view. |
 | **Reset focus** | Restore the result of the current filters from before neighborhood focus. To clear filters, adjust the form and apply it again. |
 | **Entity directory** | Expand the accessible table of entities in the current view. Select a named entity to open its inspector. Use this when the canvas is dense, when the labels are small, or when navigating by keyboard. |

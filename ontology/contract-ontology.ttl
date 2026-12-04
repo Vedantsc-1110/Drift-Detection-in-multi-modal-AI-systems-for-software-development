@@ -147,6 +147,7 @@ ctx:ExtractionObservation a owl:Class ; rdfs:subClassOf prov:Entity .
 ctx:sourceXPath a owl:DatatypeProperty .
 ctx:sourceColumn a owl:DatatypeProperty .
 ctx:extractionMethod a owl:DatatypeProperty .
+ctx:relationshipLabel a owl:DatatypeProperty ; rdfs:range xsd:string .
 ctx:paramType a owl:DatatypeProperty .
 ctx:mode a owl:DatatypeProperty .
 ctx:fieldType a owl:DatatypeProperty .

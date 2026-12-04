@@ -19,6 +19,8 @@ PyYAML==6.0.3
 # Code extraction and change tracking
 tree-sitter==0.26.0
 tree-sitter-java==0.23.5
+tree-sitter-javascript==0.25.0
+tree-sitter-typescript==0.23.2
 dekobon-tree-sitter-groovy==0.6.0
 GitPython==3.2.1
 

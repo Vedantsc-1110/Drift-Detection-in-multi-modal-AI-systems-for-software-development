@@ -54,7 +54,9 @@ def test_server_cli_runs_with_bounded_query_deadline(tmp_path, monkeypatch, sour
             ContextRegistry(store)
         finally:
             store.close()
-    monkeypatch.setattr(sys, "argv", ["serve_contract_api.py", source, str(tmp_path), *options])
+    monkeypatch.setattr(sys, "argv", ["serve_contract_api.py", source, str(tmp_path), *options,
+                                    "--projects-dir", str(tmp_path / "imports"), "--import-max-files", "12000",
+                                    "--import-max-total-mib", "550", "--import-max-file-mib", "100"])
     original = SERVER["create_app"]
     build = SERVER["main"].__globals__
     served = []
@@ -68,8 +70,18 @@ def test_server_cli_runs_with_bounded_query_deadline(tmp_path, monkeypatch, sour
         with TestClient(app, base_url="http://127.0.0.1:8000") as client:
             served.append(client.get("/graph/summary").status_code)
             assert client.get("/graph/summary", headers={"Host": "foreign.example"}).status_code == 400
+            assert client.get("/workbench/imports").json()["limits"] == {
+                "max_files": 12000, "max_total_mib": 550, "max_file_mib": 100}
 
     monkeypatch.setitem(build, "create_app", create_app)
     monkeypatch.setattr(uvicorn, "run", serve)
     SERVER["main"]()
     assert served == [200]
+
+
+def test_server_cli_rejects_nonpositive_import_limits(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["serve_contract_api.py", "--empty", "--import-max-files", "0"])
+    with pytest.raises(SystemExit) as error:
+        SERVER["main"]()
+    assert error.value.code == 2
+    assert "GitHub import limits must be positive integers" in capsys.readouterr().err

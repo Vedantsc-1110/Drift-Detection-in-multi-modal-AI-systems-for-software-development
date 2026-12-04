@@ -11,7 +11,9 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
-SOURCE_SUFFIXES = {".xml", ".java", ".groovy", ".gradle", ".py", ".properties"}
+from ..parsers.js_modules import EXTENSIONS as JS_EXTENSIONS
+
+SOURCE_SUFFIXES = {".xml", ".java", ".groovy", ".gradle", ".py", ".properties", *JS_EXTENSIONS}
 DOCUMENT_SUFFIXES = {".md", ".docx", ".pdf", ".txt", ".rst"}
 WORKFLOW_SUFFIXES = {".yml", ".yaml"}
 
@@ -41,7 +43,12 @@ def detect_changes(repo_path, since_sha: str | None = None, *, commit="HEAD") ->
     repo = _repo(repo_path)
     try:
         head = repo.commit(commit)
-        base = repo.commit(since_sha) if since_sha is not None else next(iter(head.parents), None)
+        if since_sha is None:
+            # Git omits unavailable parents at the boundary of a shallow clone.
+            lineage = repo.git.rev_list("--parents", "-n", "1", head.hexsha).split()
+            base = repo.commit(lineage[1]) if len(lineage) > 1 else None
+        else:
+            base = repo.commit(since_sha)
         repo.git.cat_file("-e", head.hexsha + "^{commit}")
         if base is not None:
             repo.git.cat_file("-e", base.hexsha + "^{commit}")
