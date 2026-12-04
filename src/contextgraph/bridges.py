@@ -17,12 +17,13 @@ EXTRACTOR = CTX.BridgesExtractor
 BRIDGE_TYPES = {
     "invokesService": (CTX.Task, (CTX.Service,)),
     "constrains": (CTX.Policy, (CTX.Service,)),
-    "mentionsEntity": (CTX.Contract, (CTX.Entity,)),
+    "mentionsEntity": ((CTX.Contract, CTX.Clause), (CTX.Entity,)),
     "referencesModule": (CTX.Filing, (CTX.Module, CTX.BuildModule)),
     "relatedTo": (CTX.Document, (CTX.Document,)),
 }
 BRIDGE_PREDICATES = {name: CTX[name] for name in BRIDGE_TYPES}
 ADDITIONAL_TYPES = {
+    "mentionsProcess": ((CTX.Filing, CTX.Section), (CTX.Service,)),
     "mentionsService": (CTX.Document, (CTX.Service,)),
     "referencesArtifact": ((CTX.Step, CTX.Document), (CTX.JavaClass, CTX.Template, CTX.PythonFunction, CTX.Workflow)),
 }
@@ -72,7 +73,9 @@ def discover_bridges(graph: Graph) -> list:
                         "time": graph.value(record, PROV.atTime) if record else None,
                         "provenance": {prop: value for prop in (
                             CTX.confidence, CTX.factType, CTX.sourcePage, CTX.sourceSection, CTX.atLine,
-                            CTX.sourceXPath, CTX.sourceRepository, CTX.supportType,
+                            CTX.sourceXPath, CTX.sourceRepository, CTX.supportType, CTX.sourceHash,
+                            CTX.charStart, CTX.charEnd, CTX.offsetCoordinates, CTX.modelId,
+                            CTX.originalConfidence, CTX.extractionMethod, CTX.evidenceText,
                         ) if record and (value := graph.value(record, prop)) is not None}}
         if record is not None:
             matches.pop((s, p, o, None), None)
@@ -150,14 +153,15 @@ def _qualified_witness(graph, record):
         return False
     if assertion_metadata_errors(graph, record):
         return False
-    if graph.value(record, CTX.supportType) in {Literal("INDIRECT"), Literal("SYNTHETIC"), Literal("UNRESOLVED")}:
+    support = str(graph.value(record, CTX.supportType) or "")
+    if support in {"INDIRECT", "SYNTHETIC", "UNRESOLVED"}:
         return False
-    if graph.value(record, CTX.factType) == Literal("deterministic"):
+    if str(graph.value(record, CTX.factType)) == "deterministic":
         return True
     # Document direct mentions have a verified quotation and a concrete locator.
-    return (graph.value(record, CTX.supportType) == Literal("DIRECT")
+    return (support == "DIRECT"
             and bool(graph.value(record, CTX.evidenceText))
-            and graph.value(record, CTX.sourceLocation) != Literal("model input summary"))
+            and str(graph.value(record, CTX.sourceLocation)) != "model input summary")
 
 
 def bridges_graph(bridges: list, source_graph: str = "urn:union", *, legacy_candidates=False) -> Graph:

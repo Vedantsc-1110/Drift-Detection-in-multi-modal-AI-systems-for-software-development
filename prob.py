@@ -35,6 +35,7 @@ def main(argv=None):
     p.add_argument("--source", required=True, help="Single controlled source file (repo-relative).")
     p.add_argument("--out", required=True)
     p.add_argument("--model", help="Override OLLAMA_MODEL for this run.")
+    p.add_argument("--allow-external", action="store_true", help="Authorize sending source metadata to Groq.")
     p.add_argument("--evidence-dir", help="Directory containing deterministic contract Turtle outputs.")
     p.add_argument("--stub", action="store_true", help="Use labeled stub client (tests/demos).")
     p.add_argument("--stub-response", default="[]")
@@ -50,6 +51,14 @@ def main(argv=None):
 
     l = sub.add_parser("list")
     l.add_argument("--proposals", required=True)
+    modules = sub.add_parser("modules", help="Extract verified semantics from OFBiz module summaries.")
+    inputs = modules.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--evidence-dir", help="Directory of deterministic Turtle.")
+    inputs.add_argument("--evidence-store", help="Existing Oxigraph store opened read-only.")
+    modules.add_argument("--module", action="append", choices=("order", "accounting", "party"))
+    modules.add_argument("--summary-limit", type=int, default=32, help="Maximum entries per class per module.")
+    modules.add_argument("--allow-external", action="store_true", help="Authorize sending source summaries to Groq.")
+    modules.add_argument("--out", required=True)
     args = parser.parse_args(argv)
 
     if args.cmd == "propose":
@@ -62,7 +71,7 @@ def main(argv=None):
             canned = Path(args.stub_response_file).read_text(encoding="utf-8") if args.stub_response_file else args.stub_response
             client = Router(StubClient(canned))
         else:
-            client = Router.from_env(ollama_model=args.model)
+            client = Router.from_env(ollama_model=args.model, allow_external=args.allow_external)
         evidence = load_evidence(args.evidence_dir) if args.evidence_dir else None
         evidence = load_legacy_evidence(facts, evidence)
         found, response = propose_result(client, services, deterministic=evidence)
@@ -97,6 +106,30 @@ def main(argv=None):
             print("[%d] %s | %s -> %s | conf=%s | %s | %s %s" % (
                 i, f["status"], f["subject"], f["object"], f["confidence"],
                 f["predicate"], f["model"], f["promptVersion"]))
+    elif args.cmd == "modules":
+        from contextgraph.prob.code_semantic import extract_module_semantics
+        from contextgraph.prob.corroboration import EvidenceIndex
+        from contextgraph.prob.ttl_output import merge_graphs, validate_prob_graph, write_outputs
+
+        if args.summary_limit < 1:
+            parser.error("--summary-limit must be positive")
+        index = (EvidenceIndex.from_store(args.evidence_store) if args.evidence_store
+                 else EvidenceIndex(load_evidence(args.evidence_dir)))
+        router = Router.from_env(allow_external=args.allow_external)
+        results = []
+        for name in dict.fromkeys(args.module or ("order", "accounting", "party")):
+            result = extract_module_semantics(name, index, router, summary_limit=args.summary_limit)
+            results.append(result)
+            print(f"{name}: {len(result['scored'])} claims, {len(result['skipped'])} candidates")
+            for diagnostic in result["errors"]:
+                print(f"{name}: {diagnostic}", file=sys.stderr)
+        graph = merge_graphs([result["graph"] for result in results])
+        errors = validate_prob_graph(graph)
+        if errors:
+            print("\n".join(errors), file=sys.stderr)
+            return 1
+        write_outputs({"ofbiz_semantic.ttl": graph}, args.out)
+        return int(any(result["errors"] for result in results))
     return 0
 
 

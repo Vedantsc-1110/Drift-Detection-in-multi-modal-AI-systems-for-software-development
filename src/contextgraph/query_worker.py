@@ -27,7 +27,7 @@ def rows(result, limit):
 if __name__ == "__main__":
     request = json.load(sys.stdin)
     try:
-        store = Store.read_only(sys.argv[1])
+        store = Store() if sys.argv[1] == "--empty" else Store.read_only(sys.argv[1])
         print(json.dumps({"rows": rows(store.query(request["query"]), request["limit"])}))
     except (SyntaxError, ValueError):
         print(json.dumps({"error": "SPARQL query could not be evaluated"}))

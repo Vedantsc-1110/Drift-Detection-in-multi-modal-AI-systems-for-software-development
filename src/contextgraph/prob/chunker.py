@@ -65,19 +65,24 @@ def located_batches(spans, max_chars=6000):
     """Batch spans without losing their page and paragraph coordinates."""
     from dataclasses import replace
 
+    if max_chars < 128:
+        raise ValueError("semantic chunk limit must be at least 128 characters")
     batch, length = [], 0
     for span in spans:
         offset, part = 0, 0
+        metadata = min(256, len(span.location)) + min(256, len(span.section or ""))
+        budget = max(1, max_chars - metadata - 64)
         while offset < len(span.text):
-            end = min(offset + max_chars, len(span.text))
+            end = min(offset + budget, len(span.text))
             if end < len(span.text):
-                boundary = span.text.rfind(" ", offset + max_chars // 2, end)
+                boundary = span.text.rfind(" ", offset + budget // 2, end)
                 if boundary > offset:
                     end = boundary + 1
             part += 1
             segment = (span if offset == 0 and end == len(span.text) else
-                       replace(span, id=f"{span.id}.{part}", text=span.text[offset:end]))
-            size = len(segment.text) + len(segment.location) + len(segment.section or "") + 32
+                       replace(span, id=f"{span.id}.{part}", text=span.text[offset:end],
+                               offset=span.offset + offset))
+            size = len(segment.text) + metadata + 64
             if batch and length + size > max_chars:
                 yield batch
                 batch, length = [], 0

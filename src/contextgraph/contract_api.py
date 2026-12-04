@@ -152,6 +152,9 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
         graph_uris = ("urn:ground_truth",) if current_version(context_registry) else partitions
         return " ".join(map(_iri, graph_uris))
 
+    def browse_values(graph):
+        return " ".join(map(_iri, [graph] if graph else sources()))
+
     @app.get("/", include_in_schema=False)
     def home():
         return RedirectResponse("/dashboard")
@@ -182,7 +185,14 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
 
     @app.get("/services/createInvoice/io")
     def invoice_io():
-        return JSONResponse({"rows": store.sparql(QUERIES["invoice_io"] + " LIMIT 200")})
+        return {"rows": store.sparql(PREFIXES + f"""SELECT DISTINCT ?param WHERE {{
+          VALUES ?code {{ {partition_values("urn:ofbiz_structural")} }}
+          GRAPH ?code {{
+            ?service a ctx:Service ; rdfs:label "createInvoice" ;
+              (ctx:hasInputParam|ctx:hasOutputParam) ?parameter .
+            ?parameter rdfs:label ?param
+          }}
+        }} ORDER BY ?param LIMIT 200""")}
 
     @app.get("/dags/for-service")
     def dags_for_service(service: str = "findOrders"):
@@ -232,25 +242,63 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
           VALUES ?code {{ {partition_values("urn:ofbiz_structural")} }}
           VALUES ?contracts {{ {partition_values("urn:cuad")} }}
           VALUES ?links {{ {partition_values("urn:cuad", "urn:bridges")} }}
-          GRAPH ?code {{ ?entity a ctx:Entity ; rdfs:label {Literal(entity)} }}
+          GRAPH ?code {{
+            VALUES ?kind {{ ctx:Entity ctx:ViewEntity }}
+            ?entity a ?kind ; rdfs:label {Literal(entity)} .
+          }}
           GRAPH ?contracts {{ ?contract a ctx:Contract ; rdfs:label ?title }}
-          GRAPH ?links {{ ?contract (ctx:mentionsEntity|ctx:hasClause/ctx:mentionsEntity) ?entity }}
+          {{ GRAPH ?links {{ ?contract ctx:mentionsEntity ?entity }} }} UNION {{
+            GRAPH ?contracts {{ ?contract ctx:hasClause ?clause }}
+            GRAPH ?links {{ ?clause ctx:mentionsEntity ?entity }}
+          }}
         }} ORDER BY ?title LIMIT 200""")}
 
     @app.get("/policies/for-service")
     def policies_for_service(service: str = "createInvoice"):
         _check_name(service)
-        query = QUERIES["policies_for_invoice"].replace('"createInvoice"', '"%s"' % service)
-        return JSONResponse({"rows": store.sparql(query + " LIMIT 200")})
+        return {"rows": store.sparql(PREFIXES + f"""SELECT DISTINCT ?policy WHERE {{
+          VALUES ?code {{ {partition_values("urn:ofbiz_structural")} }}
+          VALUES ?docs {{ {partition_values("urn:ofbiz_semantic", "urn:document_semantic")} }}
+          VALUES ?links {{ {partition_values("urn:bridges", "urn:ofbiz_semantic", "urn:document_semantic")} }}
+          GRAPH ?code {{ ?service a ctx:Service ; rdfs:label {Literal(service)} }}
+          GRAPH ?links {{ ?node ctx:constrains ?service }}
+          GRAPH ?docs {{ ?node a ctx:Policy ; rdfs:label ?policy }}
+        }} ORDER BY ?policy LIMIT 200""")}
 
     @app.get("/contracts/for-module")
-    def contracts_for_module():
-        return JSONResponse({"rows": store.sparql(QUERIES["contracts_for_order"] + " LIMIT 200")})
+    def contracts_for_module(module: str = "order"):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", module):
+            raise HTTPException(400, "invalid module name")
+        return {"rows": store.sparql(PREFIXES + f"""SELECT DISTINCT ?contract WHERE {{
+          VALUES ?code {{ {partition_values("urn:ofbiz_structural")} }}
+          VALUES ?contracts {{ {partition_values("urn:cuad")} }}
+          VALUES ?links {{ {partition_values("urn:cuad", "urn:bridges")} }}
+          GRAPH ?code {{
+            VALUES ?kind {{ ctx:Entity ctx:ViewEntity }}
+            ?entity a ?kind ; ctx:definedIn ?source .
+            FILTER(CONTAINS(LCASE(STR(?source)), {Literal("/" + module.lower() + "/")}) ||
+                   STRENDS(LCASE(STR(?source)), {Literal("/" + module.lower() + "-entitymodel.xml")}))
+          }}
+          GRAPH ?contracts {{ ?owner a ctx:Contract ; rdfs:label ?contract }}
+          {{ GRAPH ?links {{ ?owner ctx:mentionsEntity ?entity }} }} UNION {{
+            GRAPH ?contracts {{ ?owner ctx:hasClause ?clause }}
+            GRAPH ?links {{ ?clause ctx:mentionsEntity ?entity }}
+          }}
+        }} ORDER BY ?contract LIMIT 200""")}
 
     @app.get("/facts/low-confidence")
     def low_confidence(threshold: Annotated[float, Query(ge=0, le=1)] = 0.7):
-        query = QUERIES["low_confidence"].replace("< 0.7", "< %s" % float(threshold))
-        return JSONResponse({"rows": store.sparql(query + " LIMIT 200")})
+        return {"rows": store.sparql(PREFIXES + f"""SELECT DISTINCT ?subject ?confidence WHERE {{
+          VALUES ?g {{ {browse_values("")} }}
+          GRAPH ?g {{
+            {{ ?subject ctx:confidence ?confidence ; ctx:factType "probabilistic" ; rdfs:label ?label }}
+            UNION {{
+              ?record a ctx:ExtractionObservation, rdf:Statement ; rdf:subject ?subject ;
+                ctx:confidence ?confidence ; ctx:factType "probabilistic"
+            }}
+            FILTER(?confidence < {float(threshold)})
+          }}
+        }} ORDER BY ?subject ?confidence LIMIT 200""")}
 
     @app.get("/graph/nodes")
     def graph_nodes(confidence: str = "all", factType: str = "both",
@@ -295,9 +343,10 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
     def node_provenance(uri: str, graph: str = ""):
         """§4.2 provenance panel payload for one node."""
         subject = _iri(uri)
-        scope = _iri(graph) if graph else "?g"
+        scope = browse_values(graph)
         query = PREFIXES + """SELECT ?label ?class ?confidence ?ft ?extractedBy ?source ?line ?location ?generatedBy ?generatedAt ?g WHERE {
-          GRAPH %s { %s a ?class .
+          VALUES ?g { %s }
+          GRAPH ?g { %s a ?class .
             OPTIONAL { %s rdfs:label ?label }
             OPTIONAL { %s ctx:confidence ?confidence }
             OPTIONAL { %s ctx:factType ?ft }
@@ -319,11 +368,13 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
         match = ("VALUES ?predicate { %s }" % _iri(predicate)) if predicate else ""
         if object:
             match += " VALUES ?object { %s }" % _iri(object)
-        scope = _iri(graph) if graph else "?partition"
+        scope = browse_values(graph)
         query = PREFIXES + """PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
           SELECT ?record ?predicate ?object ?partition ?source ?location ?extractor ?time
-                 ?confidence ?factType ?line ?xpath ?page ?section ?bridgeStatus WHERE {
-            GRAPH %s {
+                 ?confidence ?factType ?line ?xpath ?page ?section ?bridgeStatus
+                 ?supportType ?modelId ?originalConfidence ?sourceHash WHERE {
+            VALUES ?partition { %s }
+            GRAPH ?partition {
               ?record a rdf:Statement ; rdf:subject %s ; rdf:predicate ?predicate ; rdf:object ?object .
               %s
               OPTIONAL { ?record prov:hadPrimarySource ?source }
@@ -337,6 +388,10 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
               OPTIONAL { ?record ctx:sourcePage ?page }
               OPTIONAL { ?record ctx:sourceSection ?section }
               OPTIONAL { ?record ctx:bridgeStatus ?bridgeStatus }
+              OPTIONAL { ?record ctx:supportType ?supportType }
+              OPTIONAL { ?record ctx:modelId ?modelId }
+              OPTIONAL { ?record ctx:originalConfidence ?originalConfidence }
+              OPTIONAL { ?record ctx:sourceHash ?sourceHash }
             }
           } ORDER BY ?record ?partition LIMIT 200""" % (scope, _iri(subject), match)
         rows = store.sparql(query)

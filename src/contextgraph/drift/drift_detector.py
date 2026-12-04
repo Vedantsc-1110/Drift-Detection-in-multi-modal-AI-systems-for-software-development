@@ -13,6 +13,7 @@ from rdflib import Literal, URIRef
 from rdflib.namespace import PROV, RDF, RDFS, SH
 
 from ..assertions import CTX, OBS, is_payload, statement_of
+from .context_evidence import PartialContext
 from .context_scope import RELATIONSHIPS, impact_category, scope_paths
 from .registry import TRUTH
 from .sparql_diff import compare_named, exact_changes, reconcile_blank_objects
@@ -148,8 +149,10 @@ def _spec_comparison(graph, new, old):
             "removed": sorted(removed), "modified": sorted(modified), "changed_scope": policy}
 
 
-def _assumptions(graph, nodes):
+def _assumptions(graph, nodes, *, strict=False):
     for node in nodes:
+        if strict and not _resolved_assumption(graph, node):
+            continue
         about = graph.value(node, CTX.about)
         key = graph.value(node, CTX.assumptionKey) or Literal("value")
         if isinstance(about, URIRef):
@@ -157,17 +160,23 @@ def _assumptions(graph, nodes):
                 yield (about, key), node, value
 
 
-def _coordination(agent, own, current, peers, invalidations):
+def _resolved_assumption(graph, node):
+    about = set(graph.objects(node, CTX.about))
+    return (len(about) == 1 and all(isinstance(value, URIRef) for value in about)
+            and all(len(set(graph.objects(node, pred))) == 1 for pred in (CTX.assumptionKey, CTX.value)))
+
+
+def _coordination(agent, own, current, peers, invalidations, *, strict=False):
     by_key = defaultdict(list)
     for peer, graph, roots in peers:
         if peer["agent_id"] != agent["agent_id"] and peer["project"] == agent["project"]:
-            for key, node, value in _assumptions(graph, roots):
+            for key, node, value in _assumptions(graph, roots, strict=strict):
                 by_key[key].append((peer["agent_id"], node, value))
     authoritative = defaultdict(set)
     canonical_nodes = current.objects(URIRef(agent["project"]), CTX.canonicalAssumption)
-    for key, _, value in _assumptions(current, canonical_nodes):
+    for key, _, value in _assumptions(current, canonical_nodes, strict=strict):
         authoritative[key].add(value)
-    observed = list(_assumptions(own, (URIRef(value) for value in agent["observed_assumptions"])))
+    observed = list(_assumptions(own, map(URIRef, agent["observed_assumptions"]), strict=strict))
     findings, conflicts = [], []
     for key, node, value in observed:
         canonical = authoritative[key]
@@ -189,12 +198,12 @@ def _coordination(agent, own, current, peers, invalidations):
     return findings, conflicts
 
 
-def _intent(snapshot, proposed, truth, shapes, paths, agent):
+def _intent(snapshot, proposed, truth, shapes, paths, agent, *, partial=None):
     if proposed is None or shapes is None:
         return []
     from pyshacl import validate
 
-    paths = {**scope_paths([proposed], agent), **paths}
+    paths = {**scope_paths([proposed], agent), **paths} if partial is None else partial.new
     keep = _keep(proposed)
     changed = set(snapshot) ^ set(proposed)
     targets = {s for s, p, o in changed if s in paths and keep((s, p, o))
@@ -205,6 +214,13 @@ def _intent(snapshot, proposed, truth, shapes, paths, agent):
                   | {decision for req in set(truth.subjects(CTX.implementedBy, target)) |
                      set(proposed.subjects(CTX.implementedBy, target))
                      for decision in truth.subjects(CTX.supports, req)})
+        if partial:
+            linked &= {decision for decision in linked if
+                       (decision, CTX.constrains, target) in truth
+                       and partial.new_edge((decision, CTX.constrains, target))[0] == "confirmed"
+                       or any(partial.new_edge((decision, CTX.supports, req))[0] == "confirmed"
+                              and (req, CTX.implementedBy, target) in truth
+                              for req in truth.objects(decision, CTX.supports))}
         approved = sorted(str(d) for d in linked if (d, RDF.type, CTX.DesignDecision) in truth)
         if approved:
             decisions[target] = approved
@@ -242,7 +258,9 @@ def _stale_references(workspace, symbols):
         item = json.loads(line)
         if item["type"] == "match":
             data = item["data"]
-            matches.append({"path": data["path"].get("text"), "line": data["line_number"],
+            filename = data["path"].get("text")
+            matches.append({"path": filename.replace(chr(92), "/") if filename else filename,
+                            "line": data["line_number"],
                             "symbols": [match["match"].get("text") for match in data["submatches"]]})
     matches.sort(key=lambda row: (row["path"] or "", row["line"], row["symbols"]))
     return matches, [f"ripgrep returned status {proc.returncode}"] if proc.returncode > 1 else []
@@ -257,7 +275,7 @@ def _finding(category, change, triple, path, snapshot, current, checkpoint, vers
 
 
 def detect_agent(registry, agent, snapshot, baseline, current, latest, peers, *, proposed=None,
-                 shapes=None, workspace=None):
+                 shapes=None, workspace=None, recover_context=True):
     """Compare one checkpoint against canonical truth using its declared task scope."""
     checkpoint = agent["checkpoint"]
     scope, paths, latest_paths, expected, scope_changed = _subjects_and_paths(snapshot, current, baseline, agent)
@@ -270,16 +288,28 @@ def detect_agent(registry, agent, snapshot, baseline, current, latest, peers, *,
     unknown = {row for row in added if row in baseline and row[0] not in newly_reachable
                and (not checkpoint["complete"] or row[0] not in coverage)}
     added -= unknown
+    partial = None
     if not checkpoint["complete"]:
         keep_baseline = _keep(baseline)
         for subject in scope:
             unknown.update(row for row in baseline.triples((subject, None, None))
                            if keep_baseline(row) and row not in snapshot and row not in current)
+        if recover_context:
+            partial = PartialContext(agent, snapshot, baseline, current, scope, paths, keep_old, keep_baseline)
+            unknown -= partial.recovered
+            added -= partial.recovered
+            removed.update(row for row in partial.recovered if row not in current)
+            added, removed = partial.partition(added, removed)
+            unknown.update(partial.unknown)
 
     types = defaultdict(set)
     for graph in (snapshot, current):
         for subject in scope:
             types[subject].update(graph.objects(subject, RDF.type))
+    if partial:
+        for subject, predicate, value in partial.recovered:
+            if predicate == RDF.type:
+                types[subject].add(value)
     delta = exact_changes(added, removed)
     key = lambda row: tuple(value.n3() for value in row)
     findings, specs, invalidations = [], [], []
@@ -289,8 +319,21 @@ def detect_agent(registry, agent, snapshot, baseline, current, latest, peers, *,
             subject, predicate, target = triple
             category = _category(triple, types)
             if category:
-                findings.append(_finding(category, label, triple, paths[subject], snapshot, current,
-                                         checkpoint["graph"], latest["version_graph"]))
+                prior = label == "Removed" and partial and triple in partial.recovered
+                path = paths[subject]
+                if partial:
+                    preferred, other = (partial.old, partial.new) if label == "Removed" else (partial.new, partial.old)
+                    path = preferred[subject] if subject in preferred else other[subject]
+                finding = _finding(category, label, triple, path, baseline if prior else snapshot, current,
+                                   partial.version if prior else checkpoint["graph"], latest["version_graph"])
+                if prior:
+                    finding["recovered_from_version"] = partial.version
+                if partial:
+                    for entry, step in zip(finding["impact"]["path"][1:], path["path"][1:]):
+                        entry["evidence"] = (_evidence(step[:3], snapshot, checkpoint["graph"])
+                                             + _evidence(step[:3], baseline, partial.version)
+                                             + _evidence(step[:3], current, latest["version_graph"]))
+                findings.append(finding)
             if label == "Removed" and _signature(triple, types):
                 old_signature.append(triple)
             if label == "Added" and predicate == CTX.supersedes and CTX.Specification in types[subject]:
@@ -304,14 +347,21 @@ def detect_agent(registry, agent, snapshot, baseline, current, latest, peers, *,
                                          checkpoint["graph"], latest["version_graph"])
                 invalidations.append({"assumption": str(subject), "reason": "recorded assumption changed",
                                       "evidence": invalidation})
-    coordination, conflicts = _coordination(agent, snapshot, current, peers, invalidations)
-    intent = _intent(snapshot, proposed, current, shapes, paths, agent)
+    coordination, conflicts = _coordination(agent, snapshot, current, peers, invalidations,
+                                            strict=partial is not None)
+    intent = _intent(snapshot, proposed, current, shapes, paths, agent, partial=partial)
+    if partial:
+        partial.report["unresolved_assumptions"] = sorted(value for value in agent["observed_assumptions"]
+                                                          if not _resolved_assumption(snapshot, URIRef(value)))
     findings += coordination + intent
 
-    changed_deps = [{"statement": triple_json(row), "impact": _paths_json(latest_paths[row[0]])}
-                    for row in sorted(added, key=key) if row[1] in _DEPENDENCY and row[0] in latest_paths]
+    dependency_paths = partial.new if partial else latest_paths
+    changed_deps = [{"statement": triple_json(row), "impact": _paths_json(dependency_paths[row[0]])}
+                    for row in sorted(added, key=key) if row[1] in _DEPENDENCY and row[0] in dependency_paths]
     for subject in sorted(newly_reachable):
-        path = latest_paths[subject]
+        if subject not in dependency_paths:
+            continue
+        path = dependency_paths[subject]
         if path["hops"] and _described(current, [subject]):
             changed_deps.append({"resource": str(subject), "impact": _paths_json(path)})
     changed_constraints = [triple_json(row) for row in sorted(added | removed, key=key)
@@ -340,7 +390,9 @@ def detect_agent(registry, agent, snapshot, baseline, current, latest, peers, *,
         "changed_relationships": changed_relationships, "new_dependencies": changed_deps,
         "uncertain_facts": [triple_json(row) for row in sorted(unknown, key=key)],
         "assessment_evidence": {"compared_subjects": sorted(map(str, scope)), "scope_changed": scope_changed,
-                                "additions": len(added), "removals": len(removed), "uncertain": len(unknown)},
+                                "additions": len(added), "removals": len(removed), "uncertain": len(unknown),
+                                **({"dependencies": partial.report,
+                                    "retrieved_facts": len(partial.recovered)} if partial else {})},
         "api_breakage_evidence": [triple_json(row) for row in old_signature],
         "stale_symbol_references": scans, "diagnostics": diagnostics,
         "path_severity": category if state != "indeterminate" else None,

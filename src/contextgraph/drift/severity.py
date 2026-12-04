@@ -85,3 +85,28 @@ def explain(inputs, origins, category, evidence):
     result["evidence"] = evidence
     result["score_policy"] = "CONTRACT.md six-factor heuristic"
     return result
+
+
+def evidence_bounds(assessment, severity):
+    """Bound the six-factor model under unresolved impact or factor values."""
+    if assessment == "unaffected":
+        return {"lower": 0.0, "upper": 0.0, "unknown_factors": []}
+    if severity is None:
+        return {"lower": 0.0, "upper": 1.0, "unknown_factors": list(WEIGHTS)}
+    known = severity["factors"]
+    origins = severity["origins"]
+    explicit = {key for key, origin in origins.items() if origin.startswith("caller-supplied")}
+    has_path = any("impact" in item for item in severity["evidence"])
+    has_violation = any(item["category"] == "Intent Drift" for item in severity["evidence"])
+    lower = {"criticality": min(CRITICALITY.values()),
+             "breakage": known["breakage"] if severity["inputs"]["breakage"] == "signature" else 0.0,
+             "directness": known["directness"] if has_path else _directness(3),
+             "assumption": known["assumption"],
+             "constraint": known["constraint"] if has_violation else 0.0,
+             "conflicting": known["conflicting"] if has_violation else 0.0}
+    upper = {key: 1.0 for key in WEIGHTS}
+    for key in explicit:
+        lower[key] = upper[key] = known[key]
+    return {"lower": round(math.fsum(WEIGHTS[key] * lower[key] for key in WEIGHTS), 9),
+            "upper": round(math.fsum(WEIGHTS[key] * upper[key] for key in WEIGHTS), 9),
+            "unknown_factors": [key for key in WEIGHTS if lower[key] != upper[key]]}

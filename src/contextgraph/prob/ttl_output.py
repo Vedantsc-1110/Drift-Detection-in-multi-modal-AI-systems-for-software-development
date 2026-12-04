@@ -13,10 +13,14 @@ provenance lives in the Stage-1 file.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from rdflib import Graph, Literal, Namespace
 from rdflib.namespace import PROV as PROV_TERMS, RDF
+
+from ..serializer import publish_file
 
 CTX = Namespace("http://context.example.org/")
 PROV = "http://www.w3.org/ns/prov#"
@@ -55,6 +59,7 @@ CONTRACT_PROPS = {
     "hasParty", "filedBy", "cik", "ticker", "sicCode", "industry", "filingForm", "filingDate",
     "reportingPeriodEnd", "hasSection", "sectionItem", "hasRiskFactor", "financialEvidence",
     "hasFinancialFact", "relatedTo", "sourceSection", "sourcePage", "evidenceText",
+    "governingLaw", "projectionStatus", "extractionMethod", "offsetCoordinates",
 }
 
 
@@ -85,7 +90,16 @@ def write_outputs(graphs: dict, out_dir, generated_note: str = "") -> dict:
     result = {}
     for name, graph in sorted(graphs.items()):
         path = out_dir / name
-        path.write_text(graph.serialize(format="turtle"), encoding="utf-8")
+        with NamedTemporaryFile(dir=out_dir, delete=False) as stream:
+            staged = Path(stream.name)
+        try:
+            with staged.open("wb") as stream:
+                graph.serialize(destination=stream, format="turtle", encoding="utf-8")
+                stream.flush()
+                os.fsync(stream.fileno())
+            publish_file(staged, path)
+        finally:
+            staged.unlink(missing_ok=True)
         result[name] = {"path": str(path), "triples": len(graph)}
     return result
 

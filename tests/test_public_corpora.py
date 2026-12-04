@@ -8,6 +8,7 @@ from rdflib import Graph, Literal, URIRef
 from rdflib.namespace import PROV, RDF, RDFS
 
 from contextgraph.prob import cuad, cuad_source, edgar
+from contextgraph import serializer
 from contextgraph.prob.corroboration import CTX
 from contextgraph.prob.sec_source import EdgarRateLimited, EdgarSourceError, SECClient
 from scripts.extract_public_corpora import main
@@ -158,6 +159,34 @@ def test_edgar_cli_caches_sources_and_writes_actual_parsed_graph(tmp_path):
     [financial] = graph.objects(filing, CTX.hasFinancialFact)
     evidence = json.loads(str(graph.value(financial, CTX.financialEvidence)))
     assert (evidence["value"], evidence["scale"], evidence["period"]["enddate"]) == ("123", "6", "2025-09-30")
+
+
+def test_corpus_manifest_retries_sharing_violation(tmp_path, monkeypatch):
+    replace = serializer.os.replace
+    interrupted = []
+
+    def busy_once(staged, target):
+        if target.name == "edgar-manifest.json" and target.exists() and not interrupted:
+            interrupted.append(staged)
+            assert json.loads(target.read_text(encoding="utf-8"))["documents"] == []
+            error = PermissionError("temporary sharing violation")
+            error.winerror = 32
+            raise error
+        return replace(staged, target)
+
+    monkeypatch.setattr(serializer.os, "replace", busy_once)
+    def handler(request):
+        return httpx.Response(200, json=submissions()) if str(request.url) == SUBMISSIONS else httpx.Response(
+            200, content=HTML)
+
+    args = ["edgar", "--cik", CIK, "--as-of", "2025-12-01", "--out", str(tmp_path),
+            "--cache-dir", str(tmp_path / "cache")]
+    assert main(args, sec_factory=lambda path: client_factory(path, handler)) == 0
+    assert len(interrupted) == 1
+    manifest = json.loads((tmp_path / "edgar-manifest.json").read_text(encoding="utf-8"))
+    assert manifest["verified"]
+    assert manifest["output"]["documents"] == 1
+    assert not list(tmp_path.glob("edgar-manifest-*.tmp"))
 
 
 def test_edgar_rate_limit_backoff_and_abort(tmp_path):

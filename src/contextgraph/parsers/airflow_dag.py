@@ -307,7 +307,10 @@ class _Extractor:
 
 def parse(path, ctx):
     """Read a Python DAG file and return facts using the existing contract."""
-    with tokenize.open(path) as stream:
+    raw = io.BytesIO(ctx.read_bytes(path))
+    encoding, _ = tokenize.detect_encoding(raw.readline)
+    raw.seek(0)
+    with io.TextIOWrapper(raw, encoding=encoding) as stream:
         source = stream.read()
     tree = ast.parse(source, filename=path.name)
     comments = [{"line": line, "text": text}

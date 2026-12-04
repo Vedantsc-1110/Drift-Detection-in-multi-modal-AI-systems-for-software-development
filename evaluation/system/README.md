@@ -1,5 +1,10 @@
 # System evaluation protocol
 
+The Section 11 research runner extends this protocol with real-source inventory
+scoring, separate live and replay semantic evaluations, the full baseline
+comparison, thirty-run hash checks, and exportable tables and figures.
+[Final research evaluation](../../docs/FINAL_RESEARCH_EVALUATION.md)
+
 This protocol extends the historical Order benchmark. It uses the production
 extractors, graph validator, Revision 2 drift detector, path traversal, severity
 scorer, and remediation policy. The default run requires no network or model

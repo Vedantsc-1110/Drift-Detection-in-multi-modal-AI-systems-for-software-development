@@ -5,7 +5,7 @@
     <service name="createOrder" engine="java"
         location="org.apache.ofbiz.order.order.OrderServices" invoke="createOrder"
         default-entity-name="OrderHeader" auth="true" validate="true">
-        <description>Create a new order header and initial items.</description>
+        <description>Create a new order header and initial items. This service supports order entry.</description>
         <attribute name="orderTypeId" type="String" mode="IN" optional="false"/>
         <attribute name="orderId" type="String" mode="OUT" optional="false"/>
     </service>

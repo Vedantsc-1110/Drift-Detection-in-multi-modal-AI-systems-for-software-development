@@ -16,7 +16,7 @@ _TOKEN = re.compile(
 
 
 def parse(path, ctx):
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = ctx.read_text(path, errors="replace")
     if not text.strip():
         return [], []
     relpath = ctx.artifact.relpath

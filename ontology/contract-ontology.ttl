@@ -110,6 +110,9 @@ ctx:atLine a owl:DatatypeProperty ; rdfs:label "atLine" ; rdfs:comment "Used by 
 ctx:sourceLocation a owl:DatatypeProperty ; rdfs:label "sourceLocation" ; rdfs:comment "Used by extractors (CONTRACT.md §3)." ; rdfs:range xsd:string .
 ctx:sourceHash a owl:DatatypeProperty ; rdfs:label "sourceHash" ; rdfs:comment "Used by extractors (CONTRACT.md §3)." ; rdfs:range xsd:string .
 ctx:businessPurpose a owl:DatatypeProperty ; rdfs:label "businessPurpose" ; rdfs:comment "Used by extractors (CONTRACT.md §3)." ; rdfs:range xsd:string .
+ctx:governingLaw a owl:DatatypeProperty ; rdfs:range xsd:string .
+ctx:projectionStatus a owl:DatatypeProperty ; rdfs:range xsd:string .
+ctx:offsetCoordinates a owl:DatatypeProperty ; rdfs:range xsd:string .
 ctx:confidence a owl:DatatypeProperty ; rdfs:label "confidence" ; rdfs:comment "Used by extractors (CONTRACT.md §3)." ; rdfs:range xsd:decimal .
 ctx:factType a owl:DatatypeProperty ; rdfs:label "factType" ; rdfs:comment "Used by extractors (CONTRACT.md §3)." ; rdfs:range xsd:string .
 ctx:extractedBy a owl:DatatypeProperty ; rdfs:label "extractedBy" ; rdfs:comment "Used by extractors (CONTRACT.md §3)." ; rdfs:range xsd:string .

@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import RLock
 
 import rdflib
-from pyoxigraph import NamedNode, Quad, QueryBoolean, QueryTriples, Store
+from pyoxigraph import NamedNode, Quad, QueryBoolean, QueryTriples, RdfFormat, Store
 from rdflib.namespace import PROV as PROV_TERMS, RDF
 
 CTX = "http://context.example.org/"
@@ -59,6 +59,17 @@ class ContractStore:
         graph.parse(str(ttl_path), format="turtle")
         return self.load_graph(graph, graph_uri)
 
+    def load_initial_file(self, ttl_path, graph_uri: str) -> int:
+        """Use native bulk loading for a partition in a disposable startup store."""
+        target = NamedNode(graph_uri)
+        with self._context_lock:
+            if self._store.contains_named_graph(target):
+                raise ValueError("bulk startup load requires a new named graph")
+            self._store.bulk_load(path=Path(ttl_path), format=RdfFormat.TURTLE, to_graph=target)
+            self._store.add_graph(target)
+            self._store.flush()
+            return sum(1 for _ in self._store.quads_for_pattern(None, None, None, target))
+
     def load_graph(self, graph, graph_uri):
         from .assertions import CTX
 
@@ -86,10 +97,11 @@ class ContractStore:
         self._store.flush()
         return len(graph)
 
-    def graph(self, graph_uri):
+    def graph(self, graph_uri, *, subject=None):
         target = NamedNode(graph_uri)
         graph = rdflib.Graph()
-        for quad in self._store.quads_for_pattern(None, None, None, target):
+        subject_node = _node(subject) if subject is not None else None
+        for quad in self._store.quads_for_pattern(subject_node, None, None, target):
             graph.add((_rdflib(quad.subject), _rdflib(quad.predicate), _rdflib(quad.object)))
         return graph
 

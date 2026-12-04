@@ -4,14 +4,14 @@ from html import escape
 from itertools import islice
 from typing import Annotated
 
-from fastapi import HTTPException, Query
+from fastapi import HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from rdflib import Graph
 
 from .drift_pipeline import run_agents
 from .registry import identifier
 from .drift_detector import triple_json
-from ..monitoring import current_version
+from ..monitoring import current_version, require_local_origin
 
 
 def attach_context_routes(app, registry, *, shapes=None):
@@ -49,7 +49,8 @@ def attach_context_routes(app, registry, *, shapes=None):
             raise HTTPException(404, "unknown checkpoint") from exc
 
     @app.post("/context/assess")
-    def assess(payload: dict | None = None):
+    def assess(request: Request, payload: dict | None = None):
+        require_local_origin(request)
         payload = payload or {}
         try:
             proposed = {key: Graph().parse(data=value, format="turtle")
@@ -77,13 +78,13 @@ def attach_context_routes(app, registry, *, shapes=None):
             values = (profile["name"], profile["role"], checkpoint["version"] if checkpoint else "No checkpoint",
                       "Complete" if checkpoint and checkpoint["complete"] else "Incomplete",
                       ", ".join(verdict.get("categories", ())) or verdict.get("assessment", "Pending assessment"),
-                      verdict.get("remediation", "—"))
+                      "Deferred" if verdict.get("assessment") == "indeterminate" else verdict.get("remediation", "—"))
             cells.append("<tr>" + "".join(f"<td>{escape(value)}</td>" for value in values) + "</tr>")
         entries = "".join(f"<li><time>{escape(row['timestamp'])}</time> {escape(row['event'].replace('_', ' '))}</li>"
                           for row in reversed(history))
         heads = ("Agent", "Role", "Checkpoint version", "Coverage", "Drift", "Remediation")
         header = "".join(f"<th scope=\"col\">{title}</th>" for title in heads)
-        version = escape(status["ground_truth"]["version"])
+        version = escape(status["ground_truth"]["version"] if status["ground_truth"] else "No version published")
         return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <meta http-equiv="refresh" content="15"><title>Agent context</title>

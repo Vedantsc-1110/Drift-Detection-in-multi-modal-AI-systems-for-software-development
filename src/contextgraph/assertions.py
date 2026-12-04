@@ -45,11 +45,28 @@ def is_payload(triple):
     )
 
 
+def _identity_fields(metadata):
+    return [(str(pred), value.n3()) for pred, value in sorted(metadata.items()) if pred != PROV.atTime]
+
+
+class PreparedEvidence(dict):
+    """An already assembled witness reused across deterministic statements."""
+
+    def __init__(self, metadata):
+        super().__init__(metadata)
+        self.identity_json = json.dumps(_identity_fields(self), ensure_ascii=False)
+
+
 def observe(graph, statement, metadata, *, discriminator="", materialized=True):
     """Add one stable observation; RDF reification alone does not assert the edge."""
     parts = [term.n3() for term in statement]
-    stamp = [(str(pred), value.n3()) for pred, value in sorted(metadata.items()) if pred != PROV.atTime]
-    key = json.dumps([parts, stamp, str(discriminator), materialized], ensure_ascii=False)
+    if isinstance(metadata, PreparedEvidence):
+        terms = json.dumps(parts, ensure_ascii=False)
+        marker = json.dumps(str(discriminator), ensure_ascii=False) if discriminator != "" else '""'
+        flag = "true" if materialized else "false"
+        key = f"[{terms}, {metadata.identity_json}, {marker}, {flag}]"
+    else:
+        key = json.dumps([parts, _identity_fields(metadata), str(discriminator), materialized], ensure_ascii=False)
     node = CTX["Assertion/" + hashlib.sha256(key.encode()).hexdigest()]
     # Same source witness can be reloaded without minting an extra occurrence.
     if (node, RDF.type, RDF.Statement) in graph:
@@ -65,19 +82,18 @@ def observe(graph, statement, metadata, *, discriminator="", materialized=True):
     return node
 
 
-class AssertionGraph(Graph):
-    """Capture individual additions during one extractor or model observation."""
+class AssertionCapture:
+    """Capture payload additions for the in-memory and disk-backed writers."""
 
     _capture = None
 
-    def add(self, triple):
+    def capture(self, triple):
         if self._capture is not None and is_payload(triple):
-            self._capture.add(triple)
-        return super().add(triple)
+            self._capture.setdefault(triple, None)
 
     @contextmanager
     def witness(self, metadata, *, discriminator=""):
-        previous, captured = self._capture, set()
+        previous, captured = self._capture, {}
         self._capture = captured
         try:
             yield captured
@@ -85,6 +101,14 @@ class AssertionGraph(Graph):
             self._capture = previous
         for triple in captured:
             observe(self, triple, metadata, discriminator=discriminator)
+
+
+class AssertionGraph(AssertionCapture, Graph):
+    """Capture individual additions during one extractor or model observation."""
+
+    def add(self, triple):
+        self.capture(triple)
+        return super().add(triple)
 
 
 def statement_of(graph, node):

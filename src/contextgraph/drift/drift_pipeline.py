@@ -119,14 +119,14 @@ def run(version: rdflib.Graph, version_id: str, snapshots: dict,
 
 
 def run_agents(registry, *, labels=None, proposed=None, shapes=None, workspaces=None,
-               repo_path=None, since_sha=None, trigger=None, log=True):
+               repo_path=None, since_sha=None, trigger=None, log=True, recover_context=True):
     """Assess each persistent agent checkpoint against the same current truth."""
     from .change_detector import detect_changes, map_changed_modules
     from .drift_detector import CATEGORIES, detect_agent
     from .patch import agent_patch
     from .registry import TRUTH
     from .remediation import revision2
-    from .severity import WEIGHTS, explain
+    from .severity import WEIGHTS, evidence_bounds, explain
 
     labels, proposed, workspaces = labels or {}, proposed or {}, workspaces or {}
     if repo_path is not None:
@@ -149,6 +149,7 @@ def run_agents(registry, *, labels=None, proposed=None, shapes=None, workspaces=
                 agents[key] = {
                     "agent": key, "checkpoint": None, "assessment": "indeterminate", "categories": [],
                     "path_severity": None, "severity": None, "patch": None, "remediation": "RE-BRIEF",
+                    "decision_status": "deferred", "severity_bounds": evidence_bounds("indeterminate", None),
                     "diagnostics": ["No checkpoint is registered for this agent."],
                 }
         for agent, snapshot, _ in peers:
@@ -157,7 +158,8 @@ def run_agents(registry, *, labels=None, proposed=None, shapes=None, workspaces=
             if version not in baselines:
                 baselines[version] = registry.graph("urn:truth-version:" + version)
             result = detect_agent(registry, agent, snapshot, baselines[version], current, latest, peers,
-                                  proposed=proposed.get(key), shapes=shapes, workspace=workspaces.get(key))
+                                  proposed=proposed.get(key), shapes=shapes, workspace=workspaces.get(key),
+                                  recover_context=recover_context)
             categories, state = result["categories"], result["assessment"]
             declared = labels.get(key, {})
             flags = {"conflicting_code": False, "targeted_fix_possible": True, "conflicting_drifts": False}
@@ -203,6 +205,9 @@ def run_agents(registry, *, labels=None, proposed=None, shapes=None, workspaces=
             action = revision2(categories, result["path_severity"], assessment=state, spec_change=spec_change,
                                **flags)
             result["remediation"] = action
+            result["decision_status"] = "deferred" if state == "indeterminate" else "decided"
+            if recover_context and (state == "indeterminate" or not agent["checkpoint"]["complete"]):
+                result["severity_bounds"] = evidence_bounds(state, result["severity"])
             result["remediation_inputs"] = flags
             result["patch"] = None
             if state == "affected":
@@ -213,6 +218,9 @@ def run_agents(registry, *, labels=None, proposed=None, shapes=None, workspaces=
                                               dependencies={"changed": result["changed_relationships"],
                                                             "new": result["new_dependencies"]},
                                               trigger=trigger)
+                result["patch"]["remediation_inputs"] = flags
+                if "severity_bounds" in result:
+                    result["patch"]["severity_bounds"] = result["severity_bounds"]
             agents[key] = result
         if repo_path is not None:
             matches = [*git_event["modules"], *(item for baseline in baselines.values()

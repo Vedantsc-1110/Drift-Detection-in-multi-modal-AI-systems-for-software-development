@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter, defaultdict
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
@@ -12,7 +13,7 @@ from rdflib import Graph, Literal, Namespace, URIRef
 from rdflib.namespace import PROV, RDF, RDFS, XSD
 
 from . import NAMESPACE
-from .assertions import AssertionGraph, evidence, observe, utc_now
+from .assertions import AssertionGraph, PreparedEvidence, evidence, observe, utc_now
 
 CTX = Namespace("http://context.example.org/")
 
@@ -43,6 +44,7 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+@lru_cache(maxsize=2048)
 def file_uri(relpath: str) -> URIRef:
     return URIRef("file:///" + quote(relpath, safe="/"))
 
@@ -137,6 +139,16 @@ def _label(kind: str, props: dict) -> str:
 
 def build_graph(facts: list, repo_root, generated_at: str = "", *, manifest_hashes=None,
                 repository_uri=None, source_times=None) -> Graph:
+    graph = AssertionGraph()
+    graph.bind("ctx", CTX)
+    graph.bind("prov", PROV)
+    write_graph(graph, facts, repo_root, generated_at, manifest_hashes=manifest_hashes,
+                repository_uri=repository_uri, source_times=source_times)
+    return graph
+
+
+def write_graph(graph, facts, repo_root, generated_at="", *, manifest_hashes=None,
+                repository_uri=None, source_times=None):
     """Map fact dicts to a CONTRACT-style rdflib Graph (deterministic).
 
     Pass 1 mints a subject per domain fact with full provenance. Pass 2
@@ -146,9 +158,6 @@ def build_graph(facts: list, repo_root, generated_at: str = "", *, manifest_hash
     reported, never invented as nodes.
     """
     repo_root = Path(repo_root)
-    graph = AssertionGraph()
-    graph.bind("ctx", CTX)
-    graph.bind("prov", PROV)
     hashes: dict[str, str] = dict(manifest_hashes or {})
     observed_at = generated_at or utc_now()
     source_times = source_times or {}
@@ -199,19 +208,22 @@ def build_graph(facts: list, repo_root, generated_at: str = "", *, manifest_hash
             graph.add((record, PROV.atTime, Literal(source_times.get(prov["file"], observed_at), datatype=XSD.dateTime)))
         stamp(record, prov)
 
-    def witness(prov):
-        path, line = prov.get("file", ""), prov.get("line")
-        method = prov.get("method", "")
+    @lru_cache(maxsize=2048)
+    def make_witness(path, line, method, xpath, column, extraction_type):
         metadata = evidence(
             EXTRACTOR_BY_METHOD.get(method, CTX.XmlEtreeExtractor), file_uri(path), source_times.get(path, observed_at),
             1.0, "deterministic", f"{path}:{line}" if line else path or "source file",
-            atLine=line if line and line > 0 else None, sourceXPath=prov.get("xpath"), sourceColumn=prov.get("column"),
+            atLine=line if line and line > 0 else None, sourceXPath=xpath, sourceColumn=column,
             extractionMethod=method, sourceHash=source_hash(path),
         )
         metadata[CTX.sourceRepository] = repository
-        if prov.get("extraction_type"):
-            metadata[CTX.supportType] = Literal("DIRECT" if prov["extraction_type"] == "direct" else "INDIRECT")
-        return metadata
+        if extraction_type:
+            metadata[CTX.supportType] = Literal("DIRECT" if extraction_type == "direct" else "INDIRECT")
+        return PreparedEvidence(metadata)
+
+    def witness(prov):
+        return make_witness(prov.get("file", ""), prov.get("line"), prov.get("method", ""),
+                            prov.get("xpath"), prov.get("column"), prov.get("extraction_type"))
 
     id_to_subject = {}
     fields, dependencies, children = [], [], []
@@ -219,8 +231,14 @@ def build_graph(facts: list, repo_root, generated_at: str = "", *, manifest_hash
     class_names = {fact["id"]: fact["props"].get("qualified_name") for fact in facts if fact["kind"] == "java_class"}
     method_classes = {fact["props"]["to"]: class_names.get(fact["props"]["from"]) for fact in facts
                       if fact["kind"] == "edge" and fact["props"].get("predicate") == "hasMethod"}
-    entities = {fact["props"]["name"]: subject_for(fact["kind"], fact["props"]) for fact in facts
-                if fact["kind"] in {"entity", "view_entity"}}
+    entity_kinds = {"entity", "view_entity"}
+    entities = {}
+    field_owners = set()
+    for fact in facts:
+        if fact["kind"] in entity_kinds:
+            name = fact["props"]["name"]
+            entities[name] = subject_for(fact["kind"], fact["props"])
+            field_owners.add((fact["kind"], name))
     workflow_facts = [fact for fact in facts if fact["kind"] == "cicd_workflow"]
     workflow_names = Counter(fact["props"]["name"] for fact in workflow_facts)
     workflows = {(fact["prov"]["file"], fact["props"]["name"]): fact["id"] for fact in workflow_facts}
@@ -238,7 +256,9 @@ def build_graph(facts: list, repo_root, generated_at: str = "", *, manifest_hash
             if workflow_names[workflow_name] > 1:
                 props = {**props, "workflow_file": relpath}
         subject = subject_for(kind, props, fact["id"], relpath)
-        id_to_subject[fact["id"]] = subject
+        previous = id_to_subject.setdefault(fact["id"], subject)
+        if previous != subject:
+            raise ValueError(f"fact identifier {fact['id']} maps to both {previous} and {subject}")
         with graph.witness(witness(prov)):
             graph.add((subject, RDF.type, CLASS_BY_KIND.get(kind, CTX.Fact)))
             graph.add((subject, RDFS.label, Literal(_label(kind, props))))
@@ -263,10 +283,9 @@ def build_graph(facts: list, repo_root, generated_at: str = "", *, manifest_hash
             dependencies.append((props, subject, prov))
 
     for kind, name, target, prov in fields:
-        owner = subject_for(kind, {"name": name})
-        if (owner, RDF.type, CLASS_BY_KIND[kind]) in graph:
+        if (kind, name) in field_owners:
             with graph.witness(witness(prov)):
-                graph.add((owner, CTX.hasField, target))
+                graph.add((subject_for(kind, {"name": name}), CTX.hasField, target))
 
     for owner, predicate, child, prov in children:
         if owner in id_to_subject:
@@ -325,7 +344,6 @@ def build_graph(facts: list, repo_root, generated_at: str = "", *, manifest_hash
                 observe(graph, inverse, witness(fact["prov"]))
             if scope in {GRAPH_AIRFLOW, GRAPH_CICD} or fact["prov"].get("xpath") or fact["prov"].get("method") == "freemarker-static":
                 observation(fact, statement=statement)
-    return graph
 
 
 _EDGE_PREDICATES = {

@@ -35,7 +35,7 @@ def base_prov(ctx, element=None, method="", extraction_type="direct"):
     if element is not None:
         prov["line"] = element.sourceline
         try:
-            prov["xpath"] = ctx.tree.getpath(element)
+            prov["xpath"] = ctx.xpath(element)
         except Exception:
             prov["xpath"] = None
     return prov
@@ -46,7 +46,7 @@ def add_evidence(prov, ctx, element, snippet=""):
         {
             "file": ctx.artifact.relpath,
             "line": element.sourceline,
-            "xpath": ctx.tree.getpath(element),
+            "xpath": ctx.xpath(element),
             "snippet": snippet,
         }
     )

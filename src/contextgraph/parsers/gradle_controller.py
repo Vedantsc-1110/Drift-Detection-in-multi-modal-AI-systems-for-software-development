@@ -4,7 +4,7 @@ import re
 
 from ..facts import base_prov, make_fact, uri
 from ..provenance import localname
-from .java_ast import call_parts, node_text, parse_tree, source_position, static_string
+from .java_ast import call_parts, node_position, node_text, parse_tree, static_string
 
 CTRL_METHOD = "xml-attribute-read"
 GRADLE_METHOD = "gradle-dependency-read"
@@ -112,13 +112,12 @@ def _dependency(source, args):
 
 def parse_gradle(path, ctx):
     """Parse literal dependencies in Gradle's Groovy DSL without evaluating builds."""
-    source = path.read_bytes()
+    source = ctx.read_bytes(path)
     tree = parse_tree(source, groovy=True)
     root = tree.root_node
     if root.has_error:
         ctx.warnings.append("Gradle grammar recovered syntax errors; extracted facts may be incomplete")
     facts = []
-    line_breaks = [index for index, byte in enumerate(source) if byte == 10]
     module = ctx.component_name
     relpath = ctx.artifact.relpath
 
@@ -145,7 +144,7 @@ def parse_gradle(path, ctx):
                     target = ""
                 if target:
                     prov = base_prov(ctx, method=GRADLE_METHOD)
-                    line, column = source_position(line_breaks, node.start_byte)
+                    line, column = node_position(node)
                     prov.update(line=line, column=column)
                     fact_id = uri("dependency", relpath, str(node.start_byte))
                     facts.append(make_fact("module_dependency", fact_id, {"module": module, "configuration": name,

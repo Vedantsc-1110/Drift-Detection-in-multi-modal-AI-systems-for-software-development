@@ -28,6 +28,7 @@ def _options(argv):
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--seed", help="Repository-relative tracked Turtle seed")
     parser.add_argument("--documents-dir", help="Track explicit EARS facts under this repository-relative directory")
+    parser.add_argument("--semantic-documents", action="store_true", help="Run local LLM extraction on tracked documents.")
     parser.add_argument("--partitions-dir", help="Track canonical Turtle files in this repository-relative directory")
     parser.add_argument("--shapes", type=Path, help="SHACL constraints on candidate ground truth")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -59,6 +60,8 @@ def _install(args):
             "--store", str(args.store.resolve()), "--state", str(args.state.resolve())]
     if args.seed:
         argv += ["--seed", args.seed]
+    if args.semantic_documents:
+        argv.append("--semantic-documents")
     for option, value in (("--documents-dir", args.documents_dir), ("--partitions-dir", args.partitions_dir)):
         if value:
             argv += [option, value]
@@ -74,7 +77,8 @@ def _install(args):
 def _make_engine(store, args):
     shapes = Graph().parse(args.shapes, format="turtle") if args.shapes else None
     return Orchestrator(ContextRegistry(store), args.repo, args.state, seed_path=args.seed, shapes=shapes,
-                        documents_dir=args.documents_dir, partitions_dir=args.partitions_dir)
+                        documents_dir=args.documents_dir, partitions_dir=args.partitions_dir,
+                        semantic_documents=args.semantic_documents)
 
 
 def _monitor(args):

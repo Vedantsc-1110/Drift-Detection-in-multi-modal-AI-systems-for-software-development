@@ -86,9 +86,12 @@ def _rows_bound(dataset: rdflib.Dataset, prepared, version_id: str, snapshot_id:
 def diff_snapshot(version_graph: rdflib.Graph, version_id: str,
                   snapshot_graph: rdflib.Graph, snapshot_id: str) -> dict:
     """Return {additions, removals, modifications} as sorted string-triple lists."""
-    scoped = {triple for triple in version_graph
-              if str(triple[0]) in {str(s) for s in snapshot_graph.subjects()}}
-    dataset = _dataset_s(scoped, version_id, set(snapshot_graph), snapshot_id)
+    snapshot_triples = set(snapshot_graph)
+    scope = {str(subject) for subject, _, _ in snapshot_triples}
+    scoped = {triple for triple in version_graph if str(triple[0]) in scope}
+    if scoped == snapshot_triples:
+        return {"additions": [], "removals": [], "modifications": []}
+    dataset = _dataset_s(scoped, version_id, snapshot_triples, snapshot_id)
     addition_keys = {(s, p, o) for s, p, o in _rows_bound(dataset, _ADD_EXEC, version_id, snapshot_id)}
     removal_keys = {(s, p, o) for s, p, o in _rows_bound(dataset, _REM_EXEC, version_id, snapshot_id)}
     # A rename surfaces as removal+addition; report it there, not twice.

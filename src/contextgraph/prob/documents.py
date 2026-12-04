@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
@@ -12,14 +11,12 @@ from rdflib.namespace import RDF, RDFS
 
 from ..assertions import AssertionGraph, finish_source
 
-from . import chunker, ner
 from .corroboration import CTX, EvidenceIndex, corroborate
 from .document_source import read_source
+from .grounding import classify_claim, extract_spans
 from .inference import (claim_predicate, claim_witnesses, display_model, extraction_time, stamp,
-                        stamp_projection, write_claim_records)
-from .json_validator import validate_response
-from .prompts import DOCUMENT_SYSTEM, build_document_prompt
-from .router import Router, extract_response
+                        stamp_projection, verify_support, write_claim_records)
+from .router import Router
 from .ttl_output import merge_graphs
 
 GRAPH = "urn:document_semantic"
@@ -34,6 +31,7 @@ STATEMENTS = {
     "hasRequirement": CTX.TechnicalRequirement, "hasConstraint": CTX.Constraint,
     "hasAssumption": CTX.Assumption, "recordsDecision": CTX.DesignDecision,
     "hasComplianceRequirement": CTX.ComplianceRequirement,
+    "businessPurpose": CTX.BusinessConcept,
     **dict.fromkeys(POLICY_PREDICATES, CTX.Policy), **dict.fromkeys(RULE_PREDICATES, CTX.BusinessRule),
 }
 _CUES = {
@@ -48,8 +46,6 @@ _OPEN = re.compile(
     r"|hypothetical(?:ly)?|proposed|proposes?|evaluat\w+ whether|confirm whether|unconfirmed)\b",
     re.I,
 )
-_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
-_VALIDATOR = partial(validate_response, document=True)
 
 
 def _slug(text):
@@ -75,27 +71,6 @@ def _words(text):
 
 def _present(text, value):
     return bool(re.search(r"(?<!\w)" + re.escape(_words(value)) + r"(?!\w)", _words(text), re.I))
-
-
-def _evidence(claim, batch):
-    """Verify quoted text exclusively against supplied spans."""
-    ids = set(claim["span_ids"])
-    found = {}
-    breaks = {span.id: list(_SENTENCE_BREAK.finditer(span.text)) for span in batch}
-    for quote_text in claim["evidence"]:
-        words = quote_text.split()
-        if not words:
-            continue
-        pattern = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, words)) + r"(?!\w)")
-        for span in batch:
-            if ids and span.id not in ids:
-                continue
-            for match in pattern.finditer(span.text):
-                key = (span.id, match.start(), match.end())
-                start = max((br.end() for br in breaks[span.id] if br.end() <= match.start()), default=0)
-                end = next((br.start() for br in breaks[span.id] if br.start() >= match.end()), len(span.text))
-                found[key] = (span, match.group(), span.text[start:end])
-    return list(found.values())
 
 
 def _support(claim, predicate, matches, anchors, batch):
@@ -148,36 +123,22 @@ def _support(claim, predicate, matches, anchors, batch):
     return "INDIRECT" if grounded else "UNRESOLVED"
 
 
-def _collect_claims(doc_id, title, document, source, router):
-    claims, errors, models = [], [], []
-    entity_count = batch_count = 0
-    synthetic_document = source.synthetic
+def _collect_claims(doc_id, title, document, source, router, index):
+    claims = []
     anchors = {value.casefold() for value in (doc_id, title, str(document),
                re.sub(r"-(?:docx|pdf|md)$", "", doc_id, flags=re.I))}
-    for batch in chunker.located_batches(source.spans):
-        batch_count += 1
-        entities = [{**entity, "span_id": span.id} for span in batch for entity in ner.extract_entities(span.text)]
-        entity_count += len(entities)
-        prompt = build_document_prompt(doc_id, title, batch, entities)
-        response = extract_response(router, DOCUMENT_SYSTEM, prompt, validator=_VALIDATOR)
-        errors.extend(f"batch {batch_count}: {error}" for error in response["errors"])
-        if response["model"] and response["model"] not in models:
-            models.append(response["model"])
-        for claim in response["claims"]:
-            matches = _evidence(claim, batch)
-            pred = claim["predicate"].removeprefix("ctx:").removeprefix(str(CTX))
-            status = _support(claim, pred, matches, anchors, batch)
-            claims.append({
-                **claim, **{key: response[key] for key in ("model", "provider", "model_id")},
-                "document_support": status, "document_name": title, "document_id": doc_id,
-                "document_uri": str(document), "synthetic_document": synthetic_document,
-                "document_evidence": [
-                    {"text": text, "span_id": span.id, "page": span.page,
-                     "section": span.section, "paragraph": span.paragraph, "location": span.location}
-                    for span, text, _ in matches
-                ],
-            })
-    return claims, errors, models, batch_count, entity_count
+    raw, response = extract_spans(doc_id, title, source.spans, index, router, source_hash=source.sha256)
+    for claim, matches, batch in raw:
+        pred = claim["predicate"].removeprefix("ctx:").removeprefix(str(CTX))
+        if pred == "constrains" and re.search(r"\bpolicy\b", claim["subject"], re.I):
+            status = classify_claim(claim, pred, matches)
+        else:
+            status = _support(claim, pred, [match[:3] for match in matches], anchors, batch)
+        doc_evidence = claim.pop("located_evidence")
+        claims.append({**claim, "document_support": status, "document_name": title, "document_id": doc_id,
+                       "document_uri": str(document), "synthetic_document": source.synthetic,
+                       "document_evidence": doc_evidence})
+    return claims, response
 
 
 def _document_resource(graph, claim, value, kind, generated_at, source):
@@ -191,6 +152,16 @@ def _document_resource(graph, claim, value, kind, generated_at, source):
 def _project(graph, document, claim, index, generated_at, source):
     pred = claim_predicate(claim)
     target = claim["object"]
+    if pred == "businessPurpose":
+        graph.add((document, CTX.businessPurpose, Literal(target)))
+        return True
+    if pred == "constrains":
+        service = index.resolve(target, CTX.Service)
+        if service is None:
+            return False
+        policy = _document_resource(graph, claim, claim["subject"], CTX.Policy, generated_at, source)
+        graph.add((policy, CTX.constrains, service))
+        return True
     if pred == "dependsOn":
         subject = index.resolve(claim["subject"]) or _document_resource(
             graph, claim, claim["subject"], CTX.EnterpriseReference, generated_at, source)
@@ -200,7 +171,11 @@ def _project(graph, document, claim, index, generated_at, source):
         return True
     if pred in MENTIONS:
         kind = MENTIONS[pred]
-        resource = index.resolve(target, kind) or _document_resource(graph, claim, target, kind, generated_at, source)
+        resource = index.resolve(target, kind)
+        if resource is None:
+            if kind in {CTX.Service, CTX.Entity}:
+                return False
+            resource = _document_resource(graph, claim, target, kind, generated_at, source)
     elif pred in STATEMENTS:
         kind = STATEMENTS[pred]
         resource = CTX[f"{kind.removeprefix(str(CTX))}/{_slug(claim['document_id'])}/{_slug(target)}"]
@@ -213,46 +188,38 @@ def _project(graph, document, claim, index, generated_at, source):
     return True
 
 
-def process_document(doc_id, path, router=None, deterministic=None, generated_at="", *, title=None):
+def process_document(doc_id, path, router=None, deterministic=None, generated_at="", *, title=None, source_uri=None):
     path = Path(path)
     source = read_source(path)
     title = title or source.title or next((span.text.splitlines()[0][:120] for span in source.spans), doc_id)
     graph = AssertionGraph()
     graph.bind("ctx", CTX)
     document = CTX["Document/" + _slug(doc_id)]
-    uri = path.resolve().as_uri()
+    uri = source_uri or path.resolve().as_uri()
     generated_at = extraction_time(generated_at)
     if source.spans:
         graph.add((document, RDF.type, CTX.Document))
         graph.add((document, RDFS.label, Literal(title)))
         graph.add((document, CTX.syntheticDocument, Literal(source.synthetic)))
         stamp(graph, document, "DIRECT", 1.0, "document-parser", generated_at, uri, extractor=CTX.DocumentExtractor)
-    claims, errors, models, batches, entities = _collect_claims(
-        doc_id, title, document, source, router if router is not None else Router.from_env())
     index = deterministic if isinstance(deterministic, EvidenceIndex) else EvidenceIndex(deterministic)
+    claims, response = _collect_claims(doc_id, title, document, source, router, index)
     rank = {"DIRECT": 0, "SYNTHETIC": 1, "INDIRECT": 2, "UNRESOLVED": 3}
     # Prefer a verified occurrence when the model repeats a claim in a
     # different batch. The scorer retains the original model observations.
     scored = corroborate(sorted(claims, key=lambda c: rank[c["document_support"]]), index)
     skipped = []
     for claim in scored:
-        status = claim["document_support"]
-        if claim["corroboration_status"] == "conflicting":
-            status = "UNRESOLVED"
-        claim["supportType"] = status
-        if status != "DIRECT":
-            claim["confidence"] = claim["adjusted_confidence"] = claim["original_confidence"]
-            claim["confidence_rule"] = "unchanged"
+        verified = verify_support(claim, claim["document_support"])
         with claim_witnesses(graph, claim, generated_at, uri):
-            projected = status != "UNRESOLVED" and _project(graph, document, claim, index, generated_at, uri)
+            projected = verified and _project(graph, document, claim, index, generated_at, uri)
+        claim["projected"] = projected
         if not projected:
             skipped.append(claim)
     finish_source(graph)
     write_claim_records(graph, scored, generated_at, uri)
-    model = models[0] if len(models) == 1 else ""
-    return {"graph": graph, "scored": scored, "skipped": skipped, "errors": [*source.errors, *errors],
-            "extracted_by": display_model(model), "model": model, "models": models,
-            "chunks": batches, "entities": entities}
+    return {**response, "graph": graph, "scored": scored, "skipped": skipped,
+            "errors": [*source.errors, *response["errors"]], "extracted_by": display_model(response["model"])}
 
 
 def process_corpus(paths, router=None, doc_ids=None, deterministic=None, generated_at="", *, titles=None):
@@ -271,7 +238,8 @@ def process_corpus(paths, router=None, doc_ids=None, deterministic=None, generat
                       "chunks": 0, "entities": 0, "models": []}
         graphs.append(result["graph"])
         results.append({"doc_id": doc_id, **{key: result[key] for key in
-                        ("scored", "skipped", "errors", "chunks", "entities", "models")}})
+                        ("scored", "skipped", "errors", "chunks", "entities", "models")},
+                        "grounding_warnings": result.get("grounding_warnings", [])})
         skipped.extend(result["skipped"])
         errors.extend(f"{doc_id}: {error}" for error in result["errors"])
     return {"graph": merge_graphs(graphs), "results": results, "skipped": skipped, "errors": errors}

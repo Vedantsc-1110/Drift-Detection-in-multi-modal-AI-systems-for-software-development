@@ -2,6 +2,7 @@
 
 from bisect import bisect_right
 from functools import lru_cache
+from threading import local
 
 from ..facts import base_prov, make_fact, uri
 
@@ -9,6 +10,7 @@ _CLASSES = {"class_declaration", "interface_declaration", "enum_declaration",
             "record_declaration", "annotation_type_declaration", "trait_declaration"}
 _METHODS = {"method_declaration", "constructor_declaration", "compact_constructor_declaration"}
 _SERVICE_CALLS = {"runSync", "runSyncIgnore", "runAsync", "runAsyncWait", "runService"}
+_parsers = local()
 
 
 @lru_cache
@@ -25,7 +27,12 @@ def _language(groovy):
 def parse_tree(source, *, groovy=False):
     from tree_sitter import Parser
 
-    return Parser(_language(groovy)).parse(source)
+    parsers = getattr(_parsers, "by_language", None)
+    if parsers is None:
+        _parsers.by_language = parsers = {}
+    if groovy not in parsers:
+        parsers[groovy] = Parser(_language(groovy))
+    return parsers[groovy].parse(source)
 
 
 def node_text(source, node):
@@ -68,10 +75,15 @@ def source_position(line_breaks, offset):
     return index + 1, offset - line_start + 1
 
 
+def node_position(node):
+    row, column = node.start_point
+    return row + 1, column + 1
+
+
 def parse_source(path, ctx):
     """Extract declarations, call sites, and explicit references without executing source."""
     groovy = path.suffix.lower() == ".groovy"
-    source = path.read_bytes()
+    source = ctx.read_bytes(path)
     tree = parse_tree(source, groovy=groovy)
     root = tree.root_node
     method = "tree-sitter-groovy" if groovy else "tree-sitter-java"
@@ -80,14 +92,13 @@ def parse_source(path, ctx):
     language = "groovy" if groovy else "java"
     facts, candidates = [], []
     relpath = ctx.artifact.relpath
-    line_breaks = [index for index, byte in enumerate(source) if byte == 10]
     class_ids = []
     import_facts = []
     package = next((node for node in root.named_children if node.type == "package_declaration"), None)
     package_name = node_text(source, package.child_by_field_name("name") or package.named_children[0]) if package else ""
 
     def emit(kind, node, **props):
-        line, column = source_position(line_breaks, node.start_byte)
+        line, column = node_position(node)
         site = f"{line}:{column}"
         fact_id = uri(kind, relpath, site)
         prov = base_prov(ctx, method=method)
@@ -172,7 +183,7 @@ def parse_source(path, ctx):
                                     node_text(source, arg.child_by_field_name("key")) == "service"), None)
                     literal = static_string(source, service)
                 if literal:
-                    line, column = source_position(line_breaks, node.start_byte)
+                    line, column = node_position(node)
                     prov = dict(base_prov(ctx, method=method), line=line, column=column)
                     candidates.append({"from": call_id, "to_kind": "service", "to_name": literal,
                                        "edge": "referencesService", "via": "literal-service-call", "prov": prov})

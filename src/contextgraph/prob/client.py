@@ -4,16 +4,36 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
 
 class ProviderError(RuntimeError):
     """A sanitized failure safe for extraction diagnostics."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _retry_after(value):
+    try:
+        return float(int(value)) if value.isdecimal() else (
+            parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+    except (ValueError, TypeError, OverflowError):
+        return 0
 
 
 @dataclass(frozen=True)
@@ -64,7 +84,7 @@ class JsonModelClient(ModelClient):
             url, data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json", **(headers or {})}, method="POST",
         )
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+        with _opener.open(request, timeout=self.timeout) as response:
             body = response.read(MAX_RESPONSE_BYTES + 1)
         if len(body) > MAX_RESPONSE_BYTES:
             raise self.error_type("provider response exceeded size limit")
@@ -83,8 +103,9 @@ class JsonModelClient(ModelClient):
                 message = f"provider returned HTTP {exc.code}"
                 retryable = exc.code in {408, 429} or 500 <= exc.code <= 599
                 retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
-                if retry_after.isdecimal() and len(retry_after) <= 6:
-                    delay = min(2.0, max(delay, int(retry_after)))
+                delay = max(delay, _retry_after(retry_after))
+                if delay > 60:
+                    raise self.error_type(f"{message}; retry window exceeds 60 seconds") from None
                 exc.close()
             except (TimeoutError, ConnectionError, urllib.error.URLError):
                 message, retryable = "provider connection failed or timed out", True
@@ -119,13 +140,25 @@ class OllamaClient(JsonModelClient):
         if not model or not model.strip():
             raise ValueError("an Ollama model must be configured")
         self.model = model
+        if "://" not in host:
+            host = "http://" + host
+        endpoint = urlsplit(host)
+        if (endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"}
+                or endpoint.username or endpoint.password or endpoint.path not in {"", "/"}
+                or endpoint.query or endpoint.fragment):
+            raise ValueError("Ollama must use a loopback HTTP endpoint")
+        if endpoint.port is not None and not 1 <= endpoint.port <= 65535:
+            raise ValueError("Ollama endpoint port is outside the valid range")
         self.host = host.rstrip("/")
         self.seed = seed
+        self.max_tokens = int(os.environ.get("OLLAMA_MAX_OUTPUT_TOKENS", "768"))
+        if self.max_tokens < 1:
+            raise ValueError("Ollama output limit must be positive")
         self.name = f"ollama:{model}"
 
     def ping(self) -> bool:
         try:
-            with urllib.request.urlopen(self.host + "/api/tags", timeout=min(5, self.timeout)) as response:
+            with _opener.open(self.host + "/api/tags", timeout=min(5, self.timeout)) as response:
                 return response.status == 200
         except OSError:
             return False
@@ -133,10 +166,11 @@ class OllamaClient(JsonModelClient):
     def _live_transport(self, payload):
         return self._post(self.host + "/api/chat", payload)
 
-    def complete(self, system, user):
+    def complete(self, system, user, *, schema=None):
         body = self._request({
             "model": self.model, "messages": messages(system, user),
-            "format": "json", "stream": False, "options": {"temperature": 0, "seed": self.seed},
+            "format": schema or "json", "stream": False,
+            "options": {"temperature": 0, "seed": self.seed, "num_predict": self.max_tokens},
         })
         try:
             content = body["message"]["content"]

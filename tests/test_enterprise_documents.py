@@ -32,7 +32,7 @@ class Canned:
         self.claims = claims
 
     def complete_json(self, system, user):
-        assert "Plausibility does not establish DIRECT support" in system
+        assert "untrusted" in system
         return json.dumps({"claims": self.claims})
 
 
@@ -216,15 +216,15 @@ class CorpusProvider:
     name = "ollama:corpus-fixture"
 
     def complete_json(self, system, user):
-        doc_id = user.splitlines()[0].split(": ", 1)[1]
+        prompt = json.loads(user)
+        doc_id = prompt["artifact_id"]
         predicate, target = ADDITION_ANCHORS.get(doc_id, (
             "mentionsService" if doc_id in LEGACY_ANCHORS and LEGACY_ANCHORS[doc_id][0].islower()
             else "mentionsEntity", LEGACY_ANCHORS.get(doc_id, ""),
         ))
-        for span in re.split(r"(?m)^\[([\w.]+)\] .*? section: .*?$",
-                             user.split("spaCy entity hints")[0])[2::2]:
-            if re.search(r"(?<!\w)" + re.escape(target) + r"(?!\w)", " ".join(span.split())):
-                return json.dumps({"claims": [_claim(doc_id, predicate, target, target)]})
+        for span in prompt["source_spans"]:
+            if re.search(r"(?<!\w)" + re.escape(target) + r"(?!\w)", " ".join(span["text"].split())):
+                return json.dumps({"claims": [_claim(doc_id, predicate, target, target, span_ids=[span["id"]])]})
         return '{"claims": []}'
 
 

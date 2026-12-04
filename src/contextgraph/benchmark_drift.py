@@ -119,7 +119,7 @@ def trace_finding(finding, graphs, snapshots, agent, proposed, shapes):
     return False
 
 
-def engine_run(case, completeness, method, timings, repeats):
+def engine_run(case, completeness, method, timings, repeats, *, recover_context=True):
     disabled = METHODS[method][1]
     workload = f"{method}/{completeness}"
     before, after = build_event(case, disabled=disabled)
@@ -191,7 +191,7 @@ def engine_run(case, completeness, method, timings, repeats):
                     stack.enter_context(patch.object(remediation, "revision2", uniform_action))
                 results = [timings.call("drift_end_to_end", workload, run_agents, registry, log=False,
                                         proposed={"booking": proposed} if proposed is not None else None,
-                                        shapes=shapes)["agents"] for _ in range(repeats)]
+                                        shapes=shapes, recover_context=recover_context)["agents"] for _ in range(repeats)]
             graphs = {name: registry.graph(name) for name in {*snapshots.values(), "urn:truth-version:new"}}
             rows = {}
             for agent, result in results[0].items():

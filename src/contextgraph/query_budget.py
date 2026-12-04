@@ -27,15 +27,19 @@ def validate_query(query):
     # Iterative traversal covers federation in nested queries and EXISTS blocks.
     if tree[1].name not in QUERY_FORMS:
         raise ValueError("expected a read-only SPARQL query")
+    needs_store = tree[1].name == "DescribeQuery"
     parts = [tree]
     while parts:
         node = parts.pop()
         if isinstance(node, CompValue):
             if node.name in {"ServiceGraphPattern", "DatasetClause"}:
                 raise ValueError("SERVICE and external dataset clauses are disabled")
+            if node.name in {"TriplesBlock", "GraphGraphPattern"}:
+                needs_store = True
             parts.extend(node.values())
         elif isinstance(node, (ParseResults, list, tuple)):
             parts.extend(node)
+    return needs_store
 
 
 class QueryBudget:
@@ -46,18 +50,24 @@ class QueryBudget:
 
     def _execute(self, query, limit, deadline):
         try:
-            validate_query(query)
+            needs_store = validate_query(query)
         except ValueError as exc:
             return {"error": str(exc)}
+        if not needs_store:
+            return self._worker("--empty", query, limit, deadline)
         with tempfile.TemporaryDirectory(prefix="context-sparql-") as directory:
             snapshot = Path(directory) / "store"
             self.store._store.backup(str(snapshot))
-            if time.monotonic() >= deadline:
-                raise TimeoutError
-            process = subprocess.run([sys.executable, str(WORKER), str(snapshot)],
-                                     input=json.dumps({"query": query, "limit": limit}), text=True,
-                                     capture_output=True, timeout=max(0.001, deadline - time.monotonic()), check=True)
-            return json.loads(process.stdout)
+            return self._worker(str(snapshot), query, limit, deadline)
+
+    def _worker(self, source, query, limit, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        process = subprocess.run([sys.executable, str(WORKER), source],
+                                 input=json.dumps({"query": query, "limit": limit}), text=True,
+                                 capture_output=True, timeout=remaining, check=True)
+        return json.loads(process.stdout)
 
     async def query(self, query, limit):
         deadline = time.monotonic() + self.timeout

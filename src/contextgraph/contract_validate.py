@@ -8,6 +8,8 @@ data graph to "fix" them (read-only by construction: it only queries).
 from __future__ import annotations
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
 
 import rdflib
 from rdflib.namespace import RDF
@@ -21,10 +23,10 @@ def validate(data: rdflib.Graph, shapes_path) -> dict:
 
     shapes = shapes_path if isinstance(shapes_path, rdflib.Graph) else rdflib.Graph().parse(
         str(shapes_path), format="turtle")
-    before = set(data)
+    before = len(data)
     conforms, results_graph, results_text = pyshacl.validate(
-        data, shacl_graph=shapes, inference="none", abort_on_first=False)
-    assert set(data) == before, "validation must not modify the data graph"
+        data, shacl_graph=shapes, inference="none", advanced=False, inplace=True, abort_on_first=False)
+    assert len(data) == before, "validation must not modify the data graph"
     violations = []
     for result in results_graph.subjects(RDF.type, rdflib.URIRef(SH + "ValidationResult")):
         violations.append({
@@ -58,6 +60,42 @@ def validate_file(data_path, shapes_path, out_json=None) -> dict:
         Path(out_json).write_text(json.dumps(serializable, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(format_console(report), end="")
     return report
+
+
+def validate_disk_file(data_path, shapes_path, *, scratch=None):
+    """Run the same complete PySHACL check without an in-memory data graph."""
+    from pyoxigraph import RdfFormat
+    from rdflib.namespace import XSD
+
+    from .serializer import _temporary_store
+
+    # Oxigraph returns RDF 1.1 simple literals with the xsd:string datatype.
+    # Match that representation in shape terms, especially sh:in list items.
+    source_shapes = shapes_path if isinstance(shapes_path, rdflib.Graph) else rdflib.Graph().parse(
+        str(shapes_path), format="turtle")
+    shapes = rdflib.Graph(bind_namespaces="none")
+    for prefix, namespace in source_shapes.namespaces():
+        shapes.bind(prefix, namespace)
+    for subject, predicate, value in source_shapes:
+        if isinstance(value, rdflib.Literal) and value.language is None and value.datatype is None:
+            value = rdflib.Literal(str(value), datatype=XSD.string)
+        shapes.add((subject, predicate, value))
+
+    data_path = Path(data_path).resolve()
+    with TemporaryDirectory(prefix=".shacl-data-", dir=scratch) as temp:
+        store = _temporary_store(Path(temp))
+        try:
+            start = perf_counter()
+            store.bulk_load(path=data_path, format=RdfFormat.TURTLE,
+                            base_iri=data_path.as_uri())
+            load_seconds = perf_counter() - start
+            start = perf_counter()
+            report = validate(store, shapes)
+            report["timings_seconds"] = {"load": load_seconds, "pyshacl": perf_counter() - start}
+            report["triples"] = len(store)
+            return report
+        finally:
+            store = None
 
 
 def assertion_metadata_errors(graph, record):
@@ -317,9 +355,13 @@ def validate_partitions(partitions, *, ontology_path=None, pyshacl_check=False):
     report = {**totals, "graphs": summary, "conforms": not violations, "shacl_violations": len(violations),
               "violations": sorted(violations, key=lambda item: (item["graph"], item["focus"], item["path"], item["message"]))}
     if pyshacl_check:
-        union = rdflib.Graph()
-        for graph in partitions.values():
-            union += graph
+        populated = [graph for graph in partitions.values() if len(graph)]
+        if len(populated) == 1:
+            union = populated[0]
+        else:
+            union = rdflib.Graph()
+            for graph in populated:
+                union += graph
         shapes = rdflib.Graph().parse(root / "contract-shapes.ttl")
         _schema_checks(ontology, shapes)
         result = validate(union, shapes)

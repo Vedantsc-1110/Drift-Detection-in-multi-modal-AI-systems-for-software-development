@@ -1,0 +1,396 @@
+{
+  "schema_version": 1,
+  "python": "3.14.8",
+  "git_commit": "82a9a1031eabe5f91c851bfddfb52dc6d7b718a1",
+  "dirty_worktree": true,
+  "research": {
+    "path": "evaluation/final-research/results.json",
+    "sha256": "163d8e3999b43122a50ba5e4e2efc78cfbdc03e0140993dc27c03c651b62da3a"
+  },
+  "test_runs": {
+    "clean_final": {
+      "total": 462,
+      "passed": 449,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 13,
+      "duration_seconds": 658.403,
+      "started_at": "2026-12-04T16:52:42.890033+05:30",
+      "sha256": "5a21303f8eda00cd0e84c1e1e2369cf7be00dd48cec888f2e237782f2ad14c36",
+      "issues": [
+        {
+          "test": "tests.external.test_public_sources_live::test_sec_latest_annual_report",
+          "result": "skipped",
+          "reason": [
+            "set SEC_USER_AGENT to a project and monitored contact"
+          ]
+        },
+        {
+          "test": "tests.test_live_probabilistic_providers::test_live_structured_provider[ollama]",
+          "result": "skipped",
+          "reason": [
+            "set CONTEXTGRAPH_TEST_LIVE_OLLAMA=1 to authorize this real synthetic request"
+          ]
+        },
+        {
+          "test": "tests.test_live_probabilistic_providers::test_live_structured_provider[groq]",
+          "result": "skipped",
+          "reason": [
+            "set CONTEXTGRAPH_TEST_LIVE_GROQ=1 to authorize this real synthetic request"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_question_count_and_coverage",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_evaluation_statuses",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_structural_gold_sampled",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_evaluation_deterministic",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_negative_arbitrary_string_creates_no_entity",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_negative_external_service_unresolved_not_minted",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_negative_view_vs_base_not_confused",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_negative_provenance_missing_detected",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_negative_wrong_expected_is_incorrect",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_prob::test_live_ollama_gated",
+          "result": "skipped",
+          "reason": [
+            "configure OLLAMA_MODEL for the explicit live smoke test"
+          ]
+        }
+      ]
+    },
+    "clean_full_before_final_fixes": {
+      "total": 458,
+      "passed": 442,
+      "failed": 3,
+      "errors": 0,
+      "skipped": 13,
+      "duration_seconds": 1270.591,
+      "started_at": "2026-12-04T12:38:04.900028+05:30",
+      "sha256": "dfa01aac9e635246d26a387f7d257756e15d366be19e6088efbc576b9a3a6c7e",
+      "issues": [
+        {
+          "test": "tests.external.test_public_sources_live::test_sec_latest_annual_report",
+          "result": "skipped",
+          "reason": [
+            "set SEC_USER_AGENT to a project and monitored contact"
+          ]
+        },
+        {
+          "test": "tests.test_assertion_pipeline::test_all_native_writers_output_statement_provenance",
+          "result": "failed",
+          "reason": [
+            "assert False"
+          ]
+        },
+        {
+          "test": "tests.test_live_probabilistic_providers::test_live_structured_provider[ollama]",
+          "result": "skipped",
+          "reason": [
+            "set CONTEXTGRAPH_TEST_LIVE_OLLAMA=1 to authorize this real synthetic request"
+          ]
+        },
+        {
+          "test": "tests.test_live_probabilistic_providers::test_live_structured_provider[groq]",
+          "result": "skipped",
+          "reason": [
+            "set CONTEXTGRAPH_TEST_LIVE_GROQ=1 to authorize this real synthetic request"
+          ]
+        },
+        {
+          "test": "tests.test_merged_end_to_end::test_union_validates_and_api_answers",
+          "result": "failed",
+          "reason": [
+            "assert False"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_question_count_and_coverage",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_evaluation_statuses",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_structural_gold_sampled",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_evaluation_deterministic",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_negative_arbitrary_string_creates_no_entity",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_negative_external_service_unresolved_not_minted",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_negative_view_vs_base_not_confused",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_negative_provenance_missing_detected",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_part1_evaluation::test_negative_wrong_expected_is_incorrect",
+          "result": "skipped",
+          "reason": [
+            "stores/order-deps missing; run pipeline first"
+          ]
+        },
+        {
+          "test": "tests.test_prob::test_live_ollama_gated",
+          "result": "skipped",
+          "reason": [
+            "configure OLLAMA_MODEL for the explicit live smoke test"
+          ]
+        },
+        {
+          "test": "tests.test_public_corpora::test_edgar_cli_caches_sources_and_writes_actual_parsed_graph",
+          "result": "failed",
+          "reason": [
+            "AssertionError: assert 1 == 0"
+          ]
+        }
+      ]
+    },
+    "clean_focused": {
+      "total": 37,
+      "passed": 37,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 211.0,
+      "started_at": "2026-12-04T12:39:02.245646+05:30",
+      "sha256": "313aacc5ab7681497122bc6fed994a2e5d28fbeb7420317b4de3c73b8d1b2af2",
+      "issues": []
+    },
+    "merged_graph": {
+      "total": 7,
+      "passed": 7,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 155.698,
+      "started_at": "2026-12-04T12:49:25.789787+05:30",
+      "sha256": "762ac7f697e7e8f8c8327fdd912d0d992eb44744a4fcca4bbdf8b9544d62bb24",
+      "issues": []
+    },
+    "legacy_source": {
+      "total": 6,
+      "passed": 6,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 12.874,
+      "started_at": "2026-12-04T12:51:26.312414+05:30",
+      "sha256": "b569131effc80ccc53c15bc1f723fe2b64529aea0f7f36831c05f9daf7a414e7",
+      "issues": []
+    },
+    "legacy_gold": {
+      "total": 9,
+      "passed": 9,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 0.866,
+      "started_at": "2026-12-04T17:04:13.888807+05:30",
+      "sha256": "e7aefc1f2309502fd34d3d489f26e6840e36af10d872a95447303964285581fb",
+      "issues": []
+    },
+    "local_provider": {
+      "total": 2,
+      "passed": 1,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 1,
+      "duration_seconds": 47.059,
+      "started_at": "2026-12-04T12:45:08.744182+05:30",
+      "sha256": "85d39618e8bdf6b73bd19ab798c429e996cb2cf864e1c839b83e48812e7c2c14",
+      "issues": [
+        {
+          "test": "tests.test_live_probabilistic_providers::test_live_structured_provider[groq]",
+          "result": "skipped",
+          "reason": [
+            "set CONTEXTGRAPH_TEST_LIVE_GROQ=1 to authorize this real synthetic request"
+          ]
+        }
+      ]
+    },
+    "corpus_ingestion": {
+      "total": 11,
+      "passed": 11,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 7.076,
+      "started_at": "2026-12-04T16:52:38.004506+05:30",
+      "sha256": "73e6af9d6fc20ae4bcc97b5944cb426642e15e40eb94c0cbb3b3dfc53372a07e",
+      "issues": []
+    },
+    "server_startup_and_origin": {
+      "total": 5,
+      "passed": 5,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 6.656,
+      "started_at": "2026-12-04T16:56:10.953368+05:30",
+      "sha256": "5b6162b16220de4211f8e9e4f64f7af2f35dfb8ac096563b9ef81a9ee2d8ff1d",
+      "issues": []
+    },
+    "legacy_live_provider": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 177.986,
+      "started_at": "2026-12-04T17:04:11.240157+05:30",
+      "sha256": "5706308b56e4f96aa3e58a849f93fae226ba540ae00a58e3220b83d412263179",
+      "issues": []
+    }
+  },
+  "live_agent_demo": {
+    "origin": "local-live-model-on-synthetic-committed-source",
+    "baseline": "git-99e9ed284b75be3c5aa4082083e7ed98b913d3ef",
+    "version": "git-e7709af7d44641466692d2acbcd0f1875cd26b70",
+    "execution": {
+      "status": "succeeded",
+      "agent": "B",
+      "model": "ollama:qwen2.5-coder:7b",
+      "patch_id": "urn:context-patch:a9cc6bc2f15dbeb4b65bca6c6b300ecd1fb375d010919c8c9c7c66c9108c1259",
+      "execution": "succeeded",
+      "checkpoint": "urn:agent:B:checkpoint_3",
+      "version": "git-e7709af7d44641466692d2acbcd0f1875cd26b70",
+      "expected_return_type": "TransactionResult",
+      "artifacts": [
+        "agent-work/before.md",
+        "agent-work/after.md"
+      ]
+    },
+    "journal_event_ids": {
+      "remediation_started": [
+        39,
+        41
+      ],
+      "remediation_failed": [
+        40
+      ],
+      "remediation_prepared": [
+        42
+      ],
+      "remediation_succeeded": [
+        47
+      ]
+    },
+    "agents": {
+      "A": {
+        "assessment": "unaffected",
+        "remediation": "CONTINUE"
+      },
+      "B": {
+        "assessment": "affected",
+        "remediation": "RE-PLAN"
+      },
+      "C": {
+        "assessment": "affected",
+        "remediation": "RE-BRIEF"
+      }
+    },
+    "artifact_sha256": {
+      "agent-work/before.md": "b9f6ce217c5ebc447817e08845b46c30deb678f4638cce5dd590d7f23bcecf41",
+      "agent-work/after.md": "c6a7944e0bb728c095bcf5ccda2eb3c41247158e0ee26d014ea3751ec90e0833"
+    },
+    "report_sha256": "aa77296c13df762c361fe6f56e046165b13e639a837abdb68dbe3f8013147824"
+  },
+  "identification": {
+    "conforms": true,
+    "total_assertions": 78,
+    "invalid_assertions": 0,
+    "missing_provenance": 0,
+    "shacl_violations": 0,
+    "report_sha256": "6a2254ac48d5121432d69eaeb15e0ed607af6245fb480774137622ab31931189"
+  }
+}

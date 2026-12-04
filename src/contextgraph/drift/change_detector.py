@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+from urllib.request import url2pathname
 
 SOURCE_SUFFIXES = {".xml", ".java", ".groovy", ".gradle", ".py", ".properties"}
 DOCUMENT_SUFFIXES = {".md", ".docx", ".pdf", ".txt", ".rst"}
@@ -85,7 +86,7 @@ def map_changed_modules(event, graph, repo_path):
             if parsed.scheme != "file" or parsed.netloc:
                 continue
             value = unquote(parsed.path)
-            path = Path(value)
+            path = Path(url2pathname(parsed.path))
             filename = path.relative_to(root).as_posix() if path.is_relative_to(root) else value.lstrip("/")
             if filename in files:
                 matched.append({"module": str(subject), "path": filename, "source": str(reference)})

@@ -177,6 +177,8 @@ function appendWitnesses(panel, witnesses) {
     appendDetails(row, [["Source", witness.source], ["Location", witness.location], ["Line", witness.line],
       ["Page", witness.page], ["Section", witness.section], ["XPath", witness.xpath],
       ["Extractor", witness.extractor], ["Confidence", percent(witness.confidence)], ["Recorded time", witness.time],
+      ["Original confidence", percent(witness.originalConfidence)], ["Model", witness.modelId],
+      ["Support", witness.supportType], ["Source SHA-256", witness.sourceHash], ["Bridge status", witness.bridgeStatus],
       ["Evidence graph", witness.partition]]);
     panel.append(row);
   }

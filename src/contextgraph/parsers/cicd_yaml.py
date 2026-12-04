@@ -29,10 +29,11 @@ _CONTROL = frozenset(("&&", "||", "|", ";", "&", "(", ")", ">", ">>", "<", "<<")
 _SAFE_SUBCOMMANDS = frozenset("build check ci clone compose fetch install lint login push run test verify".split())
 
 
-def load_document(path):
+def load_document(path, *, source=None):
     """Compose YAML without constructing values or leaking source from errors."""
     try:
-        return yaml.compose(path.read_text(encoding="utf-8"), Loader=yaml.SafeLoader)
+        text = path.read_text(encoding="utf-8") if source is None else source.decode("utf-8")
+        return yaml.compose(text, Loader=yaml.SafeLoader)
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""

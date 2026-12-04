@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import tempfile
+from time import perf_counter
 from pathlib import Path, PurePosixPath
 
 from git import Repo
@@ -43,8 +46,10 @@ def _decision(result):
     if findings and action in policy:
         reason = f"{policy[action]} {reason}"
     return {"affected_agent": result["agent"], "assessment": result["assessment"],
+            "decision_status": result.get("decision_status", "decided"),
             "drift_categories": result["categories"], "severity_score": severity["score"] if severity else None,
             "severity_category": result["path_severity"],
+            "severity_bounds": result.get("severity_bounds"),
             "reason": reason or (
                 "No relevant drift in the compared checkpoint scope." if action == "CONTINUE" else
                 "The checkpoint or evidence is insufficient for a confirmed decision."),
@@ -52,7 +57,10 @@ def _decision(result):
                          "diagnostics": result.get("diagnostics", [])},
             "invalidated_assumptions": result.get("invalidated_assumptions", []),
             "context_changes": result.get("changes", {}),
-            "recommended_action": action, "required_next_step": NEXT_STEPS[action], "execution_mode": "dry-run"}
+            "recommended_action": action if result.get("decision_status") != "deferred" else None,
+            "required_next_step": ("Collect the missing dependency or checkpoint evidence and reassess."
+                                   if result.get("decision_status") == "deferred" else NEXT_STEPS[action]),
+            "execution_mode": "dry-run"}
 
 
 class CandidateRejected(ValueError):
@@ -70,7 +78,7 @@ def _source_directory(value):
 
 class Orchestrator:
     def __init__(self, registry, repo_path, state_dir, *, seed_path=None, shapes=None, notifier=None,
-                 documents_dir=None, partitions_dir=None):
+                 documents_dir=None, partitions_dir=None, semantic_documents=False, semantic_router=None):
         self.registry = registry
         self.repo = Repo(repo_path)
         if self.repo.bare:
@@ -79,6 +87,10 @@ class Orchestrator:
         self.journal = VersionJournal(state_dir)
         self.seed_path, self.shapes = seed_path, shapes
         self.sources = {"documents_dir": _source_directory(documents_dir), "partitions_dir": _source_directory(partitions_dir)}
+        self.semantic_documents = semantic_documents
+        if semantic_documents and not self.sources["documents_dir"]:
+            raise ValueError("semantic document extraction requires documents_dir")
+        self.semantic_router = semantic_router
         self.events = registry.events
         self.notifier = notifier if notifier is not None else LocalNotifier()
         self.artifacts = self.journal.directory / "artifacts"
@@ -99,6 +111,7 @@ class Orchestrator:
         self.event(commit.hexsha, "git_change", event)
         now = utc_now()
         previous_cache = self._cache(previous)
+        started = perf_counter()
         try:
             cache, summary, seed = extract_commit(commit, previous_cache, seed_path=self.seed_path,
                                                       timestamp=now, **self.sources)
@@ -106,9 +119,11 @@ class Orchestrator:
         except (ValueError, SyntaxError) as exc:
             raise CandidateRejected(str(exc)) from exc
         self.event(commit.hexsha, "extraction_completed", summary)
+        summary["extraction_seconds"] = perf_counter() - started
         parent = self.registry._graph(REGISTRY).value(STATE, CTX.currentGroundTruth)
         base = {"commit_sha": commit.hexsha, "repository": str(self.root), "trigger": event,
                 "store": str(self.registry.store.path.resolve()), "seed_path": self.seed_path, **self.sources,
+                "semantic_documents": self.semantic_documents,
                 "last_valid_commit": commit.hexsha,
                 "parent_graph": str(parent) if parent else None, "created_at": now, "extraction": summary}
         if previous_cache and not (summary["processed"] or summary["removed"] or summary["seed_changed"]):
@@ -117,7 +132,13 @@ class Orchestrator:
             self.event(commit.hexsha, "commit_ignored", {"reason": "no relevant source changes"})
             return self.journal.get(commit.hexsha)
         partitions = normalize_commit(self.root, cache, now)
+        if self.semantic_documents:
+            started = perf_counter()
+            partitions = self._semantic_partitions(commit, cache, partitions, now)
+            summary["semantic_seconds"] = perf_counter() - started
+        started = perf_counter()
         checks = validate_partitions(partitions, pyshacl_check=True)
+        summary["validation_seconds"] = perf_counter() - started
         for part in partitions.values():
             graph += part
         graph = self.registry.compose_ground_truth(graph)
@@ -142,6 +163,42 @@ class Orchestrator:
         self.journal.prepare(manifest)
         return self.journal.get(commit.hexsha)
 
+    def _semantic_partitions(self, commit, cache, partitions, timestamp):
+        """Revalidate document claims against the current deterministic graph."""
+        from ..prob.corroboration import EvidenceIndex
+        from ..prob.documents import process_document
+        from ..prob.router import Router
+        from ..normalization import add_bridges
+        from ..triple_builder import file_uri
+
+        router = self.semantic_router if self.semantic_router is not None else Router.from_env()
+        index = EvidenceIndex(partitions["urn:ofbiz_structural"])
+        documents = [name for name, row in cache["files"].items()
+                     if row.get("partition") == "urn:document_semantic"
+                     and PurePosixPath(name).suffix.lower() in {".pdf", ".docx", ".md", ".txt"}]
+        graph = partitions.setdefault("urn:document_semantic", Graph())
+        grounding = {name: row["sha256"] for name, row in cache["files"].items()
+                     if row.get("source")}
+        fingerprint = hashlib.sha256(_json_bytes(grounding)).hexdigest()
+        with tempfile.TemporaryDirectory(prefix="context-semantic-") as directory:
+            for name in sorted(documents):
+                row = cache["files"][name]
+                if row.get("semantic_grounding") == fingerprint and row.get("semantic_rdf"):
+                    graph.parse(data=row["semantic_rdf"], format="turtle")
+                    continue
+                path = Path(directory) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((commit.tree / name).data_stream.read())
+                result = process_document(name, path, router, index, row["extracted_at"],
+                                          source_uri=str(file_uri(name)))
+                if result["errors"] or not result["model"]:
+                    detail = "; ".join(result["errors"]) or "no model response"
+                    raise CandidateRejected(f"semantic extraction failed for {name}: {detail}")
+                graph += result["graph"]
+                row["semantic_rdf"] = result["graph"].serialize(format="turtle")
+                row["semantic_grounding"] = fingerprint
+        return add_bridges(partitions)
+
     def _deliver(self, patch, decision):
         patch_id, agent = patch["patch_id"], patch["agent_id"]
         for stage, method, payload in (("agent_notification", self.notifier.notify, decision),
@@ -159,6 +216,7 @@ class Orchestrator:
         current = meta.value(STATE, CTX.currentGroundTruth)
         named_version = URIRef("urn:truth-version:" + version)
         if row["status"] == "prepared":
+            started = perf_counter()
             if current == named_version:
                 if str(meta.value(named_version, CTX.versionDigest)) != row["rdf"]["sha256"]:
                     raise ValueError("published ground truth digest differs from the staged version")
@@ -167,12 +225,14 @@ class Orchestrator:
                                for name, item in row["partitions"].items()} if "partitions" in row else None)
                 self.registry.publish_prepared(_turtle(data), row, partitions=partitions)
             self.journal.transition(commit, "prepared", "published")
+            self.event(commit, "publication_timing", {"seconds": perf_counter() - started})
         elif current != named_version:
             raise ValueError("assessment recovery requires its published version to be current")
         self.event(commit, "version_published", {key: row[key] for key in
                    ("version_id", "parent_graph", "created_at", "rdf", "source_hashes")})
         report = row["assessment"]
         if report is None:
+            started = perf_counter()
             trigger = {"git": row["trigger"], "manifest": row["rdf"]}
             report = run_agents(self.registry, labels=row["labels"], trigger=trigger, log=False,
                                 proposed={key: _turtle(value) for key, value in row["proposed"].items()},
@@ -180,13 +240,16 @@ class Orchestrator:
             for result in report["agents"].values():
                 result["decision"] = _decision(result)
             self.journal.record_assessment(commit, report)
+            self.event(commit, "assessment_timing", {"seconds": perf_counter() - started})
         self.event(commit, "assessment", report)
+        started = perf_counter()
         for key, result in report["agents"].items():
             self.event(commit, "severity_decision", {"agent": key, "severity": result["severity"]}, agent=key)
             self.event(commit, "remediation_recommended", result["decision"], agent=key)
             if patch := result["patch"]:
                 self.event(commit, "patch_generated", {"patch": patch}, agent=key)
                 self._deliver(patch, result["decision"])
+        self.event(commit, "notification_timing", {"seconds": perf_counter() - started})
         self.journal.transition(commit, "published", "complete")
         return self.journal.get(commit)
 
@@ -197,6 +260,8 @@ class Orchestrator:
             raise ValueError("orchestration state belongs to a different repository, store or seed")
         if any(row.get(key) != path for key, path in self.sources.items()):
             raise ValueError("orchestration state uses a different document or partition source directory")
+        if row.get("semantic_documents", False) != self.semantic_documents:
+            raise ValueError("orchestration state uses a different semantic document mode")
 
     def run(self, revision="HEAD", *, trigger="manual", labels=None, proposed=None, intent_shapes=None):
         """Process one commit, or an ordered first-parent backlog through the requested commit."""
@@ -235,6 +300,7 @@ class Orchestrator:
                         # Preserve the last valid source cache across a bad ancestor.
                         rejected = {"commit_sha": sha, "repository": str(self.root),
                                     "store": str(self.registry.store.path.resolve()), "seed_path": self.seed_path, **self.sources,
+                                    "semantic_documents": self.semantic_documents,
                                     "last_valid_commit": previous.get("last_valid_commit") if previous else None,
                                     "cache": previous.get("cache") if previous else None,
                                     "version_id": None, "reason": str(exc)}

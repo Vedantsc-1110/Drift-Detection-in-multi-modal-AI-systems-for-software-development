@@ -3,7 +3,6 @@
 import io
 import json
 import urllib.error
-import urllib.request
 
 from rdflib import Graph, Literal
 from rdflib.namespace import PROV, RDF
@@ -11,6 +10,7 @@ from rdflib.namespace import PROV, RDF
 import prob
 
 from contextgraph.prob import code_semantic, documents
+from contextgraph.prob.client import _opener
 from contextgraph.prob.client import OllamaClient
 from contextgraph.prob.corroboration import CTX
 from contextgraph.prob.groq_client import GroqClient
@@ -20,6 +20,10 @@ from contextgraph.prob.ttl_output import merge_graphs, validate_prob_graph
 
 def _claim():
     return {"subject": "Order", "predicate": "businessPurpose", "object": "Fulfil orders", "confidence": 0.7}
+
+
+def _located_claim():
+    return {**_claim(), "evidence": ["module: Order"], "span_ids": ["m1"]}
 
 
 def _groq(content, model="reported-groq"):
@@ -40,7 +44,7 @@ def test_retries_transient_http_errors_and_uses_reported_model(monkeypatch):
                                          {"Retry-After": "1"}, io.BytesIO())
         return io.BytesIO(json.dumps(_groq(json.dumps({"claims": [_claim()]}))).encode())
 
-    monkeypatch.setattr(urllib.request, "urlopen", transport)
+    monkeypatch.setattr(_opener, "open", transport)
     monkeypatch.setattr("contextgraph.prob.client.time.sleep", delays.append)
     result = Router(GroqClient(model="requested-groq", api_key="fixture-key", timeout=1.5)).extract("sys", "user")
     assert len(calls) == 2 and [timeout for _, timeout in calls] == [1.5, 1.5]
@@ -86,9 +90,9 @@ def test_offline_uses_env_configured_ollama_without_a_groq_call(monkeypatch):
         requests.append(request)
         assert timeout == 3 and request.full_url == "http://localhost:11435/api/chat"
         assert json.loads(request.data)["model"] == "qwen-fixture:test-tag"
-        return io.BytesIO(json.dumps({"message": {"content": json.dumps([_claim()])}}).encode())
+        return io.BytesIO(json.dumps({"message": {"content": json.dumps({"claims": [_located_claim()]})}}).encode())
 
-    monkeypatch.setattr(urllib.request, "urlopen", api)
+    monkeypatch.setattr(_opener, "open", api)
     result = code_semantic.extract_module_semantics("Order", Graph(), generated_at="2026-01-01T00:00:00Z")
     graph = result["graph"]
     record = next(graph.subjects(RDF.type, CTX.ProbabilisticClaim))
@@ -107,11 +111,11 @@ def test_both_unavailable_preserves_deterministic_document_and_cli_sidecar(tmp_p
     def unavailable(request, timeout):
         raise TimeoutError("private-token")
 
-    monkeypatch.setattr(urllib.request, "urlopen", unavailable)
+    monkeypatch.setattr(_opener, "open", unavailable)
     source = tmp_path / "source.md"
     source.write_text("# Procurement policy")
     result = documents.process_document("source", source)
-    assert not result["scored"] and len(result["errors"]) == 2
+    assert not result["scored"] and len(result["errors"]) == 1
     assert "private-token" not in str(result["errors"])
     assert (CTX["Document/source"], RDF.type, CTX.Document) in result["graph"]
     assert not list(result["graph"].subjects(RDF.type, CTX.ProbabilisticClaim))
@@ -138,7 +142,7 @@ def test_merging_runs_preserves_each_assertion_and_compatible_node_metadata():
     graphs = []
     for model, score in (("groq-test", 0.4), ("groq-second-test", 0.8)):
         client = GroqClient(transport=lambda _, model=model, score=score:
-                            _groq(json.dumps([{**_claim(), "confidence": score}]), model))
+                            _groq(json.dumps({"claims": [{**_located_claim(), "confidence": score}]}), model))
         result = code_semantic.extract_module_semantics("Order", Graph(), Router(client),
                                                         "2026-01-01T00:00:00Z")
         graphs.append(result["graph"])

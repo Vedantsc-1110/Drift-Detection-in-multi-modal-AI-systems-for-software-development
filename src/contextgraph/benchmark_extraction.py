@@ -238,7 +238,7 @@ def document_benchmark(path, timings, router, repeats):
             "validation": validated({"urn:document_semantic": graph})}
 
 
-def cuad_benchmark(archive, sample_size, seed, timings, repeats):
+def cuad_benchmark(archive, sample_size, seed, timings, repeats, *, shacl_count=None):
     if archive is None:
         return unavailable("Supply the pinned original CUAD v1 archive with --cuad-json.")
     cuad_source.verify(archive)
@@ -246,10 +246,14 @@ def cuad_benchmark(archive, sample_size, seed, timings, repeats):
     original = read_json(archive)["data"]
     selected = sorted(random.Random(seed).sample(range(len(original)), sample_size))
     def extract():
-        return merge_graphs([cuad.extract_contract(adapted[index], generated_at=TIME, semantic=False)["graph"]
-                             for index in selected])
+        return [cuad.extract_contract(adapted[index], generated_at=TIME, semantic=False)["graph"]
+                for index in selected]
     for _ in range(repeats):
-        graph = timings.call("extraction_full", "real_cuad", extract)
+        partitions = timings.call("extraction_full", "real_cuad", extract)
+        graph = timings.call("rdf_partition_merge", "real_cuad", merge_graphs, partitions)
+    scoped_validation = (merge_graphs(partitions[:shacl_count])
+                         if shacl_count is not None and shacl_count < sample_size else None)
+    del partitions
     expected, observed, documents_checked = set(), set(), []
     for index in selected:
         doc = original[index]
@@ -271,12 +275,19 @@ def cuad_benchmark(archive, sample_size, seed, timings, repeats):
             if qa_id:
                 observed.add((contract_id, str(qa_id), int(graph.value(clause, CTX.charStart)),
                                int(graph.value(clause, CTX.charEnd)), str(graph.value(clause, RDFS.label))))
+    if scoped_validation is None:
+        validation = validated({"urn:cuad": graph})
+        validation["shacl_documents"] = sample_size
+    else:
+        validation = validated({"urn:cuad": scoped_validation})
+        validation.update(shacl_documents=shacl_count, shacl_selected_source_indices=selected[:shacl_count],
+                          full_partition_shacl="not run")
     return {"origin": "real", "citation": cuad_source.DATASET, "revision": cuad_source.REVISION,
             "input_sha256": digest(archive), "selected_source_indices": selected,
             "documents": documents_checked, "document_text_accuracy": findings(documents_checked),
             "annotation_projection_recall": ratio(len(expected & observed), len(expected), interval=False),
             "annotation_projection_precision": ratio(len(expected & observed), len(observed), interval=False),
-            "validation": validated({"urn:cuad": graph})}
+            "validation": validation}
 
 
 def edgar_benchmark(root, ttl, gold_path, timings):

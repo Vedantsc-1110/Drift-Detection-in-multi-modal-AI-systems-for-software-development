@@ -148,11 +148,13 @@
   function showRemediation(event, key) {
     show("remediationDetails", `${base}/drift/${event}/agents/${url(key)}/remediation`, (panel, result) => {
       const patch = result.patch;
-      facts(panel, key, [["Recommended action", result.action],
+      facts(panel, key, [["Recommended action", result.decision_status === "deferred" ? "Deferred" : result.action],
         ["Previous version", patch?.previous_context_version], ["New version", patch?.new_context_version],
         ["Delivery", result.status.patch_delivery?.status || (patch ? "No receipt recorded" : "No patch")],
         ["Acknowledgement", result.status.agent_acknowledgement ? "Acknowledged" : (patch ? "Pending" : "Not required")],
-        ["Resume request", result.status.resume_request?.status]]);
+        ["Resume request", result.status.resume_request?.status],
+        ["Execution", result.execution?.state || (patch ? "No execution recorded" : null)],
+        ["Execution error", result.execution?.error]]);
       if (!patch) {
         panel.append(element("p", result.decision?.reason || "No context patch was generated."));
         return;
@@ -182,6 +184,7 @@
       raw(panel, "Changed facts", entry.changes || {});
       raw(panel, "Impact explanation and source evidence", summary);
       if (entry.severity) raw(panel, "Severity factors", entry.severity);
+      if (entry.severity_bounds) raw(panel, "Severity bounds", entry.severity_bounds);
     });
   }
   function showEvent(id, clicked) {

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="460" viewBox="0 0 900 460" role="img">
+<title>Extraction ablation on synthetic replay</title>
+<rect width="100%" height="100%" fill="white"/>
+<g font-family="Arial, sans-serif" fill="#202d39">
+<text x="36.0" y="37.0" font-size="21" font-weight="bold">Extraction ablation on synthetic replay</text>
+<text x="94.0" y="63.0" font-size="12">Percent of judged claims or gold facts</text>
+<path d="M94,320.0 h770" stroke="#d4dbe2"/>
+<text x="84.0" y="324.0" text-anchor="end" font-size="11">0</text>
+<path d="M94,258.75 h770" stroke="#d4dbe2"/>
+<text x="84.0" y="262.8" text-anchor="end" font-size="11">28.75</text>
+<path d="M94,197.5 h770" stroke="#d4dbe2"/>
+<text x="84.0" y="201.5" text-anchor="end" font-size="11">57.5</text>
+<path d="M94,136.25 h770" stroke="#d4dbe2"/>
+<text x="84.0" y="140.2" text-anchor="end" font-size="11">86.25</text>
+<path d="M94,75.0 h770" stroke="#d4dbe2"/>
+<text x="84.0" y="79.0" text-anchor="end" font-size="11">115</text>
+<text x="190.2" y="343.0" text-anchor="middle" font-size="12">Deterministic</text>
+<text x="382.8" y="343.0" text-anchor="middle" font-size="12">LLM replay</text>
+<text x="575.2" y="343.0" text-anchor="middle" font-size="12">Hybrid ungated</text>
+<text x="767.8" y="343.0" text-anchor="middle" font-size="12">Hybrid complete</text>
+<rect x="100" y="365" width="12" height="12" fill="#245a81"/>
+<text x="119.0" y="375.0" font-size="12">Correctness</text>
+<rect x="142.2" y="107.0" width="46.0" height="213.0" fill="#245a81"/>
+<rect x="334.8" y="213.5" width="46.0" height="106.5" fill="#245a81"/>
+<rect x="527.2" y="213.5" width="46.0" height="106.5" fill="#245a81"/>
+<rect x="719.8" y="107.0" width="46.0" height="213.0" fill="#245a81"/>
+<rect x="360" y="365" width="12" height="12" fill="#bd580f"/>
+<text x="379.0" y="375.0" font-size="12">Coverage</text>
+<rect x="190.2" y="107.0" width="46.0" height="213.0" fill="#bd580f"/>
+<rect x="382.8" y="107.0" width="46.0" height="213.0" fill="#bd580f"/>
+<rect x="575.2" y="107.0" width="46.0" height="213.0" fill="#bd580f"/>
+<rect x="767.8" y="107.0" width="46.0" height="213.0" fill="#bd580f"/>
+</g></svg>

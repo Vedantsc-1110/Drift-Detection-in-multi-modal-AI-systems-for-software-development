@@ -158,7 +158,18 @@ The pipeline writes `ofbiz_structural.ttl`, `airflow.ttl`, `cicd.ttl`, and a
 Airflow and CI/CD graphs can be empty for an OFBiz checkout. Unsupported XML
 roots such as test suites are reported as skips. Malformed XML is reported as an
 error and produces a nonzero exit while valid files still generate results.
-The scanner records changed-file hashes. The extraction itself is a full rebuild.
+The extractor verifies each source SHA-256 and reuses matching parser results
+from `.extraction-checkpoint.sqlite`. Changed and deleted inputs trigger global
+reference resolution and fresh Turtle exports. Running again with an unchanged
+source set and the same explicit `--generated-at` can reuse verified Turtle
+exports. A restart after interruption reuses the last committed parser results.
+Tune `--batch-size`, `--bulk-chunk-size`, `--io-workers`, and
+`--checkpoint-every` to control RDF write buffers, native ingestion chunks,
+parallel reads, and checkpoint frequency. Native ingestion defaults to
+500,000 statements per load. Select `--bulk-chunk-size 0` to use a single
+load per partition when more memory is available. Use
+`python scripts/validate_context_graph.py --shacl-file <turtle> --report <report.json>`
+for disk-backed SHACL validation of one large partition.
 
 The Java and Groovy grammars report static call sites and literal service
 arguments. Gradle project references and external coordinates must be statically
@@ -167,13 +178,8 @@ explicit service directives, widget template references, and simple interpolated
 field paths. Dynamic arguments, evaluated build logic, inherited controller
 mappings, and runtime dispatch are outside this extraction scope.
 
-The three-module extraction was verified against tag `release24.09.07`
-(commit `42819e5ae1d5339d3a204ac06b43e69d46a9c0ae`). The run processed
-694 files and produced 1,593,877 structural triples, which loaded into
-Oxigraph and passed nine representative queries. The manifest reported zero
-file errors, 38 unsupported XML files skipped, and 28 syntax-recovery
-warnings. These checks exercise the extraction and RDF ingestion paths.
-They do not measure precision or recall across the full source tree.
+See the [OFBiz performance report](docs/OFBIZ_PERFORMANCE_REPORT.md) for the
+three-module release benchmark, stage timings, and graph-equivalence checks.
 
 For the bundled offline fixture run, use the existing fixture root.
 
@@ -390,3 +396,9 @@ The benchmark writes JSON and CSV results, a Markdown report, and vector
 precision–recall and latency figures. The [evaluation protocol](evaluation/system/README.md)
 documents the held-out drift labels, metrics, ablations, optional actual OFBiz,
 CUAD and SEC data, and live provider timing.
+
+## External datasets
+
+Run `python scripts/extract_public_corpora.py cuad --source-json <original-CUAD_v1.json> --limit 25 --out <output>` for the pinned original contracts. Run `python scripts/extract_public_corpora.py edgar --out <output>` after configuring `SEC_USER_AGENT` with a project name and monitored contact email. Each run writes a dataset manifest and per-document SHACL results. Add `--semantic` with a configured local model for grounded LLM requests.
+
+Run `python scripts/validate_external_datasets.py --data <output> --store <new-store> --report <validation.json>` to load the exports into canonical named graphs and execute the four dataset queries. See [EXTERNAL_DATASET_REPORT.md](docs/EXTERNAL_DATASET_REPORT.md) for measured results and remaining SEC verification.

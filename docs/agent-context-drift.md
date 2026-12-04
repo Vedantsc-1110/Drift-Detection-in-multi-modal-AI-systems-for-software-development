@@ -68,6 +68,11 @@ Anonymous values are matched by their rooted RDF descriptions.
 Coverage matters to the result. Facts missing from an incomplete
 checkpoint can be listed as uncertain. An agent with incomplete
 coverage and no confirmed drift receives an indeterminate assessment.
+For a partial checkpoint, the detector can recover comparison facts from
+its pinned version along typed paths rooted in observed work. Deferred
+decisions have `decision_status: "deferred"` and carry no patch. An
+assessment can include severity bounds when impact or factors remain uncertain.
+[Incomplete-context evaluation](INCOMPLETE_CONTEXT_EVALUATION.md)
 An unaffected verdict requires sufficient coverage. Each affected
 verdict includes the dependency path, RDF terms and available
 statement evidence. A direct or same-resource impact is HIGH, two or

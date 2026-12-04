@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 
 from .chunker import is_heading
@@ -19,6 +21,8 @@ class Span:
     section: str | None
     paragraph: int
     location: str
+    offset: int = 0
+    coordinates: str = "normalized-source"
 
 
 @dataclass
@@ -26,18 +30,19 @@ class DocumentSource:
     spans: list[Span]
     errors: list[str]
     title: str | None = None
+    sha256: str = ""
 
     @property
     def synthetic(self):
         return any(SYNTHETIC_BANNER.search(span.text) for span in self.spans)
 
 
-def _docx(path):
+def _docx(content):
     from docx import Document
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 
-    doc = Document(str(path))
+    doc = Document(BytesIO(content))
     section = None
 
     def body(container, prefix=""):
@@ -83,12 +88,12 @@ def _text_blocks(text):
         yield "\n".join(paragraph), False
 
 
-def _pdf(path):
+def _pdf(content):
     from pypdf import PdfReader
 
     spans, errors = [], []
     section = None
-    with path.open("rb") as stream:
+    with BytesIO(content) as stream:
         reader = PdfReader(stream, strict=False)
         if reader.is_encrypted:
             return DocumentSource([], ["encrypted PDF requires decryption"])
@@ -119,14 +124,15 @@ def read_source(path):
     if suffix not in {".docx", ".pdf", ".md", ".txt", ".text"}:
         raise ValueError(f"unsupported document type: {path.suffix}")
     try:
+        content = path.read_bytes()
         if suffix == ".docx":
-            result = _docx(path)
+            result = _docx(content)
         elif suffix == ".pdf":
-            result = _pdf(path)
+            result = _pdf(content)
         else:
             section = None
             spans = []
-            for paragraph, (block, heading) in enumerate(_text_blocks(path.read_text(encoding="utf-8")), 1):
+            for paragraph, (block, heading) in enumerate(_text_blocks(content.decode("utf-8")), 1):
                 if heading:
                     section = block
                 spans.append(Span(f"b{paragraph}", block, None, section, paragraph, f"paragraph {paragraph}"))
@@ -135,4 +141,11 @@ def read_source(path):
         return DocumentSource([], [f"{suffix[1:].upper()} reading failed ({type(exc).__name__})"])
     if not result.spans and not result.errors:
         result.errors.append("document contains no extractable text")
+    result.sha256 = sha256(content).hexdigest()
+    # Offsets address the normalized reader text joined by one newline.
+    from dataclasses import replace
+    start = 0
+    for index, span in enumerate(result.spans):
+        result.spans[index] = replace(span, offset=start)
+        start += len(span.text) + 1
     return result

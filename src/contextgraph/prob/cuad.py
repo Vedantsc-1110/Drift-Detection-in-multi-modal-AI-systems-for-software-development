@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import quote
 
@@ -14,11 +15,12 @@ from rdflib.namespace import RDF, RDFS
 from ..assertions import AssertionGraph, finish_source
 
 from . import ner
-from .corroboration import CTX
+from .corroboration import CTX, EvidenceIndex, corroborate
 from .cuad_source import DATASET, LICENSE, PUBLISHER, REVISION, SHA256
-from .inference import (claim_predicate, claim_witnesses, display_model, extract_claims, extraction_time,
-                        stamp, write_claim_records)
-from .prompts import EXTRACTION_SYSTEM, build_extraction_prompt
+from .document_source import Span
+from .grounding import classify_claim, extract_spans
+from .inference import (claim_predicate, claim_witnesses, display_model, extraction_time,
+                        project_descriptive_claim, stamp, stamp_projection, verify_support, write_claim_records)
 
 GRAPH = "urn:cuad"
 ANNOTATOR = "cuad-annotator"
@@ -84,9 +86,23 @@ def extract_contract(row: dict, router=None, deterministic=None, generated_at: s
         clauses.extend(_candidate_provisions(text))
     scored, response = [], {"errors": [], "model": ""}
     if semantic:
-        summary = ["clause [%s]: %s" % (c["category"], c["text"]) for c in annotations]
-        prompt = build_extraction_prompt(entities, summary)
-        index, scored, response = extract_claims(router, EXTRACTION_SYSTEM, prompt, deterministic)
+        index = deterministic if isinstance(deterministic, EvidenceIndex) else EvidenceIndex(deterministic)
+        span = Span("contract", text, None, "contract text", 1, "normalized CUAD contract text")
+        raw, response = extract_spans(row["contract_id"], row["title"], [span], index, router,
+                                      source_hash=sha256(text.encode()).hexdigest(),
+                                      task="Extract contractual obligations, constraints, parties, governing law "
+                                           "and exact mentions of known enterprise entities.")
+        anchors = (row["contract_id"], row["title"], str(CTX["Contract/" + _slug(row["contract_id"])]))
+        for claim, matches, _ in raw:
+            predicate = claim["predicate"].removeprefix("ctx:").removeprefix(str(CTX))
+            annotated_anchors = {item["category"] for item in annotations
+                                 if item["category"].casefold() == claim["subject"].casefold()
+                                 and any(item["start"] <= span.offset + start <= span.offset + end <= item["end"]
+                                         for span, _, _, start, end in matches)}
+            claim["source_support"] = classify_claim(claim, predicate, matches, anchors=(*anchors, *annotated_anchors),
+                                                     source_mentions=("mentionsEntity",))
+        raw.sort(key=lambda item: item[0]["source_support"] != "DIRECT")
+        scored = corroborate([claim for claim, _, _ in raw], index)
     generated_at = extraction_time(generated_at)
 
     graph = AssertionGraph()
@@ -114,6 +130,9 @@ def extract_contract(row: dict, router=None, deterministic=None, generated_at: s
         graph.add((node, RDF.type, CTX.Clause))
         graph.add((node, RDFS.label, Literal(clause["text"])))
         graph.add((node, CTX.clauseType, Literal(clause["category"])))
+        if clause["category"] == "Governing Law":
+            graph.add((contract, CTX.governingLaw, Literal(clause["text"])))
+            owners[contract, CTX.governingLaw, Literal(clause["text"])] = node
         graph.add((contract, CTX.hasClause, node))
         owners[contract, CTX.hasClause, node] = node
         locators[node] = f"characters {clause['start']}–{clause['end']}"
@@ -144,37 +163,36 @@ def extract_contract(row: dict, router=None, deterministic=None, generated_at: s
 
     skipped = []
     for claim in scored:
-        if native:
-            name = r"(?<!\w)" + re.escape(claim["object"]) + r"(?!\w)"
-            locations = []
-            for quote_text in claim["evidence"]:
-                snippet = " ".join(quote_text.split())
-                if not snippet or not re.search(name, snippet, re.I):
-                    continue
-                pattern = r"\s+".join(map(re.escape, snippet.split()))
-                for match in re.finditer(pattern, text):
-                    start, end = match.span()
-                    locations.append({"location": f"characters {start}–{end}", "text": match.group(),
-                                      "start": start, "end": end})
-            if not locations:
-                claim["supportType"] = "UNRESOLVED"
-                claim["confidence"] = claim["adjusted_confidence"] = claim["original_confidence"]
-                claim["confidence_rule"] = "unchanged"
-                skipped.append(claim)
-                continue
-            claim["located_evidence"] = locations
+        claim["projected"] = False
+        if not verify_support(claim, claim["source_support"]):
+            skipped.append(claim)
+            continue
         with claim_witnesses(graph, claim, generated_at, source):
-            if claim["corroboration_status"] != "conflicting" and claim_predicate(claim) == "mentionsEntity":
+            predicate = claim_predicate(claim)
+            if predicate == "mentionsEntity":
                 subject_key = claim["subject"].strip().lower()
                 holder = clause_nodes.get(subject_key) or index.resolve(claim["subject"], CTX.Contract) or contract
                 entity = index.resolve(claim["object"], CTX.Entity)
                 if entity is not None:
                     graph.add((holder, CTX.mentionsEntity, entity))
-                else:
-                    skipped.append(claim)
+                    claim["projected"] = True
+            elif predicate == "governingLaw":
+                graph.add((contract, CTX.governingLaw, Literal(claim["object"])))
+                claim["projected"] = True
+            elif predicate == "hasParty":
+                party = CTX["Party/" + _slug(claim["object"])]
+                graph.add((party, RDF.type, CTX.Party))
+                graph.add((party, RDFS.label, Literal(claim["object"])))
+                stamp_projection(graph, party, claim, generated_at, source)
+                graph.add((contract, CTX.hasParty, party))
+                claim["projected"] = True
             else:
-                skipped.append(claim)
+                claim["projected"] = project_descriptive_claim(graph, contract, predicate, claim, generated_at, source)
+        if not claim["projected"]:
+            skipped.append(claim)
     finish_source(graph, owners=owners, locators=locators)
+    for witness in graph.subjects(RDF.type, RDF.Statement):
+        graph.add((witness, CTX.sourceHash, Literal(sha256(text.encode()).hexdigest())))
     write_claim_records(graph, scored, generated_at, source)
-    return {"graph": graph, "scored": scored, "skipped": skipped, "errors": response["errors"],
+    return {**response, "graph": graph, "scored": scored, "skipped": skipped,
             "extracted_by": display_model(response["model"]), "model": response["model"], "entities": entities}

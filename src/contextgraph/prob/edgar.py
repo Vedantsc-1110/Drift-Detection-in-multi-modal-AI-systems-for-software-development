@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import quote
 
@@ -13,10 +14,11 @@ from rdflib.namespace import PROV, RDF, RDFS, XSD
 from ..assertions import AssertionGraph, evidence, finish_source, observe
 
 from . import ner
-from .corroboration import CTX
-from .inference import (claim_predicate, claim_witnesses, display_model, extract_claims, extraction_time,
-                        stamp, stamp_projection, write_claim_records)
-from .prompts import EXTRACTION_SYSTEM, build_extraction_prompt
+from .corroboration import CTX, EvidenceIndex, corroborate
+from .document_source import Span
+from .grounding import classify_claim, extract_spans
+from .inference import (claim_predicate, claim_witnesses, display_model, extraction_time,
+                        project_descriptive_claim, stamp, verify_support, write_claim_records)
 from .sec_document import parse_document
 from .sec_source import SECClient
 
@@ -29,6 +31,7 @@ _HEADINGS = {
     "1A": re.compile(r"^risk factors?\b", re.I),
     "7": re.compile(r"^management(?:['’]s)?\s+discussion\b", re.I),
     "8": re.compile(r"^(?:consolidated\s+)?financial statements?\b", re.I),
+    "9A": re.compile(r"^controls?\s+and\s+procedures?\b", re.I),
 }
 
 
@@ -47,24 +50,28 @@ def fetch_filing(cik: str, form: str = "10-K", limit: int = 1, *, cache_dir=".ca
 def split_sections(text: str) -> list:
     """Split filing text at ITEM headings -> [{item, heading, text}]."""
     sections, item, heading, buf = [], "", "", []
+    offset = body_start = 0
     for line in text.splitlines(keepends=True):
         match = _ITEM.match(line.strip())
         code = match.group(1).upper() if match else ""
         title = match.group(2).strip() if match else ""
         if match and len(title) <= 180 and (not title or code not in _HEADINGS or _HEADINGS[code].match(title)):
-            sections.append((item, heading, "".join(buf)))
+            sections.append((item, heading, "".join(buf), body_start))
             item, heading, buf = code, line.strip(), []
+            body_start = offset + len(line)
         else:
             buf.append(line)
-    sections.append((item, heading, "".join(buf)))
+        offset += len(line)
+    sections.append((item, heading, "".join(buf), body_start))
     # Prefer the populated occurrence when a table of contents repeats headings.
     selected = {}
-    for code, title, body in sections:
+    for code, title, body, start in sections:
         if code and code not in _HEADINGS:
             continue
         code = code or "preamble"
         if (title or body.strip()) and len(body.strip()) >= len(selected.get(code, {}).get("text", "").strip()):
-            selected[code] = {"item": code, "heading": title, "text": body.strip()}
+            selected[code] = {"item": code, "heading": title, "text": body.strip(),
+                              "offset": start + len(body) - len(body.lstrip())}
     return list(selected.values())
 
 
@@ -131,24 +138,49 @@ def extract_sec_filing(record, router=None, deterministic=None, *, semantic=Fals
         stamp(graph, node, "DIRECT", 1.0, PARSER, generated_at, record.primary_url,
               extractor=CTX.EdgarExtractor)
     finish_source(graph, owners=owners, locators=locators)
+    for witness in graph.subjects(RDF.type, RDF.Statement):
+        if graph.value(witness, PROV.hadPrimarySource) == URIRef(record.primary_url):
+            graph.add((witness, CTX.sourceHash, Literal(sha256(record.content).hexdigest())))
     return result
 
 
 def extract_filing(filing_id: str, text, router=None, deterministic=None, generated_at: str = "",
                    *, record=None, semantic=True, sections=None) -> dict:
     """Extract one filing (text or path) to contract triples. Router mockable."""
-    if isinstance(text, Path) or (isinstance(text, str) and "\n" not in text and Path(text).is_file()):
-        text = Path(text).read_text(encoding="utf-8")
+    content = record.content if record else None
+    if isinstance(text, Path) or (isinstance(text, str) and len(text) < 240 and "\n" not in text
+                                  and "\0" not in text and Path(text).is_file()):
+        content = Path(text).read_bytes()
+        text = content.decode("utf-8")
     source = record.primary_url if record else "file:///edgar/" + _slug(filing_id)
     sections = split_sections(text) if sections is None else sections
     if record and not any(s["item"] in _HEADINGS and len(s["text"].split()) >= 8 for s in sections):
         raise ValueError("no substantive 10-K Item 1, 1A, 7, or 8 text in primary document")
     scored, response = [], {"model": "", "errors": []}
     if semantic:
-        entities = ner.extract_entities(text[:4000])
-        summary = [f"section [{s['item']} {s['heading']}]: {s['text'][:1200]}" for s in sections]
-        prompt = build_extraction_prompt(entities, summary)
-        index, scored, response = extract_claims(router, EXTRACTION_SYSTEM, prompt, deterministic)
+        index = deterministic if isinstance(deterministic, EvidenceIndex) else EvidenceIndex(deterministic)
+        spans = []
+        for number, section in enumerate(sections, 1):
+            body = section["text"]
+            start = section.get("offset")
+            if start is None:
+                start = text.find(body)
+                if start >= 0 and text.find(body, start + 1) >= 0:
+                    start = -1
+            spans.append(Span(f"s{number}", body, None, section["item"], number,
+                              f"SEC Item {section['item']}", max(0, start),
+                              "normalized-source" if start >= 0 else "section-text"))
+        raw, response = extract_spans(filing_id, filing_id, spans, index, router,
+                                      source_hash=sha256(content if content is not None else text.encode()).hexdigest(),
+                                      task="Extract stated processes, risks, controls and policies. "
+                                           "Use the Item identifier as subject for section claims.")
+        anchors = (filing_id, str(CTX["Filing/" + _slug(filing_id)]))
+        for claim, matches, _ in raw:
+            predicate = claim["predicate"].removeprefix("ctx:").removeprefix(str(CTX))
+            claim["source_support"] = classify_claim(claim, predicate, matches, anchors=anchors,
+                                                     source_mentions=("mentionsProcess", "hasRiskFactor"))
+        raw.sort(key=lambda item: item[0]["source_support"] != "DIRECT")
+        scored = corroborate([claim for claim, _, _ in raw], index)
     generated_at = extraction_time(generated_at)
 
     graph = AssertionGraph()
@@ -156,6 +188,8 @@ def extract_filing(filing_id: str, text, router=None, deterministic=None, genera
     filing = CTX["Filing/" + _slug(filing_id)]
     graph.add((filing, RDF.type, CTX.Filing))
     graph.add((filing, RDFS.label, Literal(filing_id)))
+    graph.add((filing, CTX.sourceIdentifier, Literal(filing_id)))
+    graph.add((filing, CTX.sourceHash, Literal(sha256(content if content is not None else text.encode()).hexdigest())))
     stamp(graph, filing, "DIRECT", 1.0, PARSER, generated_at, source, extractor=CTX.EdgarExtractor)
     owners, locators = {}, {}
     if record:
@@ -222,39 +256,29 @@ def extract_filing(filing_id: str, text, router=None, deterministic=None, genera
                 stamp(graph, risk, "DIRECT", 1.0, PARSER, generated_at, source, extractor=CTX.EdgarExtractor)
 
     skipped = []
-    normalized = " ".join(text.split()) if record and scored else ""
-    located = [(section["item"], " ".join(section["text"].split())) for section in sections] if record and scored else []
     for claim in scored:
-        excerpts = [" ".join(quote_text.split()) for quote_text in claim["evidence"] if quote_text.strip()]
-        grounded = any(excerpt in normalized for excerpt in excerpts) if record else True
-        if not grounded:
-            claim["supportType"] = "UNRESOLVED"
-            claim["confidence"] = claim["adjusted_confidence"] = claim["original_confidence"]
-            claim["confidence_rule"] = "unchanged"
-        if claim["corroboration_status"] == "conflicting" or not grounded:
+        claim["projected"] = False
+        if not verify_support(claim, claim["source_support"]):
             skipped.append(claim)
             continue
-        if record:
-            claim["located_evidence"] = [{"section": item, "location": f"Item {item}", "text": excerpt}
-                                         for item, body in located for excerpt in excerpts if excerpt in body]
         with claim_witnesses(graph, claim, generated_at, source):
             predicate = claim_predicate(claim)
+            holder = section_nodes.get(claim["subject"].strip().lower().rstrip("."), filing)
             if predicate == "referencesModule":
-                module = CTX["Module/" + _slug(claim["object"])]
-                graph.add((module, RDF.type, CTX.Module))
-                graph.add((module, RDFS.label, Literal(claim["object"])))
-                graph.add((filing, CTX.referencesModule, module))
-                stamp_projection(graph, module, claim, generated_at, source)
+                module = index.resolve(claim["object"], CTX.Module) or index.resolve(claim["object"], CTX.BuildModule)
+                if module is not None:
+                    graph.add((filing, CTX.referencesModule, module))
+                    claim["projected"] = True
             elif predicate == "mentionsProcess":
-                holder = section_nodes.get(claim["subject"].strip().lower().rstrip("."), filing)
                 service = index.resolve(claim["object"], CTX.Service)
                 if service is not None:
                     graph.add((holder, CTX.mentionsProcess, service))
-                else:
-                    skipped.append(claim)
+                    claim["projected"] = True
             else:
-                skipped.append(claim)
+                claim["projected"] = project_descriptive_claim(graph, holder, predicate, claim, generated_at, source)
+        if not claim["projected"]:
+            skipped.append(claim)
     finish_source(graph, owners=owners, locators=locators)
     write_claim_records(graph, scored, generated_at, source)
-    return {"graph": graph, "scored": scored, "skipped": skipped, "errors": response["errors"],
+    return {**response, "graph": graph, "scored": scored, "skipped": skipped,
             "extracted_by": display_model(response["model"]), "model": response["model"], "sections": len(sections)}

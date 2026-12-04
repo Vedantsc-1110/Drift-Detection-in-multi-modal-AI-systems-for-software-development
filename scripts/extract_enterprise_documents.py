@@ -15,8 +15,9 @@ from rdflib.namespace import RDF
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from contextgraph.prob.corroboration import load_evidence  # noqa: E402
+from contextgraph.prob.corroboration import EvidenceIndex, load_evidence  # noqa: E402
 from contextgraph.prob.documents import process_corpus  # noqa: E402
+from contextgraph.prob.router import Router  # noqa: E402
 from contextgraph.prob.ttl_output import write_outputs  # noqa: E402
 from contextgraph.assertions import CTX, evidence as assertion_evidence, observe, utc_now  # noqa: E402
 from contextgraph.prob.documents import _slug  # noqa: E402
@@ -27,8 +28,11 @@ DEFAULT_MANIFEST = ROOT / "dataset/enterprise-documents/manifest.yaml"
 def main(argv=None, *, router=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
-    parser.add_argument("--evidence-dir", type=Path, help="Optional directory of deterministic Turtle outputs.")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--evidence-dir", type=Path, help="Optional directory of deterministic Turtle outputs.")
+    inputs.add_argument("--evidence-store", type=Path, help="Existing Oxigraph store opened read-only.")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--allow-external", action="store_true", help="Authorize sending manifest text to Groq.")
     args = parser.parse_args(argv)
 
     manifest = yaml.safe_load(args.manifest.read_text(encoding="utf-8"))
@@ -36,7 +40,9 @@ def main(argv=None, *, router=None):
     paths = [args.manifest.parent / doc["path"] for doc in documents]
     ids = [doc["id"] for doc in documents]
     titles = {doc["id"]: doc.get("title") for doc in documents}
-    evidence = load_evidence(args.evidence_dir) if args.evidence_dir else None
+    evidence = (EvidenceIndex.from_store(args.evidence_store) if args.evidence_store else
+                load_evidence(args.evidence_dir) if args.evidence_dir else None)
+    router = router if router is not None else Router.from_env(allow_external=args.allow_external)
     result = process_corpus(paths, router=router, doc_ids=ids, titles=titles, deterministic=evidence)
     graph = result["graph"]
     timestamp = utc_now()
@@ -61,7 +67,8 @@ def main(argv=None, *, router=None):
         "documents": [
             {"id": doc["doc_id"], "source": str(path_by_id[doc["doc_id"]].resolve()),
              "batches": doc["chunks"], "entities": doc["entities"], "models": doc["models"],
-             "claims": len(doc["scored"]), "errors": doc["errors"]}
+             "claims": len(doc["scored"]), "errors": doc["errors"],
+             "grounding_warnings": doc["grounding_warnings"]}
             for doc in result["results"]
         ],
         "support_counts": dict(sorted(counts.items())),

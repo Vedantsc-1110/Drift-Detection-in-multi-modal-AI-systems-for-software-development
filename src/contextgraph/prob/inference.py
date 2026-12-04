@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 
 from rdflib import Literal, URIRef
-from rdflib.namespace import PROV, RDF, XSD
+from rdflib.namespace import PROV, RDF, RDFS, XSD
 
 from ..assertions import evidence, observe
 from .client import model_identity
@@ -77,6 +77,12 @@ def claim_witnesses(graph, claim, generated_at, source):
         meta[CTX.extractedBy] = Literal(display_model(claim["model"]))
         meta[CTX.modelId] = Literal(claim["model_id"])
         meta[CTX.supportType] = Literal(claim["supportType"])
+        meta[CTX.extractionMethod] = Literal("grounded-llm")
+        meta[CTX.originalConfidence] = Literal(claim["original_confidence"])
+        if claim.get("source_hash"):
+            meta[CTX.sourceHash] = Literal(claim["source_hash"])
+        if span.get("coordinates"):
+            meta[CTX.offsetCoordinates] = Literal(span["coordinates"])
         if quote_text := span.get("text") or " | ".join(claim.get("evidence", ())):
             meta[CTX.evidenceText] = Literal(quote_text)
         observations.append(meta)
@@ -98,6 +104,14 @@ def write_claim_records(graph, claims, generated_at, source):
         record = CTX["ProbabilisticClaim/" + hashlib.sha256(key.encode("utf-8")).hexdigest()]
         graph.add((record, RDF.type, CTX.ProbabilisticClaim))
         stamp_projection(graph, record, claim, generated_at, source)
+        graph.add((record, CTX.extractionMethod, Literal("grounded-llm")))
+        graph.add((record, CTX.projectionStatus, Literal("verified" if claim.get("projected") else "candidate")))
+        if claim.get("source_hash"):
+            graph.add((record, CTX.sourceHash, Literal(claim["source_hash"])))
+        if claim.get("located_evidence"):
+            graph.add((record, CTX.documentEvidence,
+                       Literal(json.dumps(claim["located_evidence"], ensure_ascii=False, sort_keys=True),
+                               datatype=RDF.JSON)))
         for field, predicate in (
             ("subject", CTX.claimSubject), ("predicate", CTX.claimPredicate), ("object", CTX.claimObject),
             ("original_confidence", CTX.originalConfidence), ("provider", CTX.modelProvider),
@@ -129,3 +143,35 @@ def write_claim_records(graph, claims, generated_at, source):
 
 def source_id(scheme, value):
     return f"{scheme}:{quote(str(value), safe='/')}"
+
+
+def verify_support(claim, status):
+    """Preserve conflicts and let only independently corroborated direct claims receive a boost."""
+    if claim["corroboration_status"] == "conflicting":
+        status = "UNRESOLVED"
+    claim["supportType"] = status
+    if status != "DIRECT":
+        claim["confidence"] = claim["adjusted_confidence"] = claim["original_confidence"]
+        claim["confidence_rule"] = "unchanged"
+    return status == "DIRECT"
+
+
+def project_descriptive_claim(graph, holder, predicate, claim, generated_at, source):
+    """Project a verified business description without minting a deterministic fact."""
+    value = claim["object"]
+    if predicate == "businessPurpose":
+        graph.add((holder, CTX.businessPurpose, Literal(value)))
+        return True
+    kinds = {"businessRule": CTX.BusinessRule, "hasRule": CTX.BusinessRule,
+             "policy": CTX.Policy, "hasPolicy": CTX.Policy, "hasConstraint": CTX.Constraint,
+             "hasRiskFactor": CTX.RiskFactor}
+    if predicate not in kinds:
+        return False
+    kind = kinds[predicate]
+    key = hashlib.sha256(f"{holder}\0{kind}\0{value}".encode()).hexdigest()
+    resource = CTX[f"{str(kind).split('/')[-1]}/{key}"]
+    graph.add((resource, RDF.type, kind))
+    graph.add((resource, RDFS.label, Literal(value)))
+    graph.add((holder, CTX[predicate], resource))
+    stamp_projection(graph, resource, claim, generated_at, source)
+    return True

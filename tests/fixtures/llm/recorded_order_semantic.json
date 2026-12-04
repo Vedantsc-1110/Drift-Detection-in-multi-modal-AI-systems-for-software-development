@@ -5,7 +5,7 @@
       "predicate": "businessPurpose",
       "object": "Capture and fulfil customer orders end to end",
       "confidence": 0.78,
-      "evidence": ["createOrder", "OrderHeader"]
+      "evidence": ["The purpose is to Capture and fulfil customer orders end to end."]
     },
     {
       "subject": "createOrder",
@@ -19,7 +19,7 @@
       "predicate": "belongsToConcept",
       "object": "OrderCapture",
       "confidence": 0.8,
-      "evidence": ["createOrder"]
+      "evidence": ["createOrder belongs to concept OrderCapture."]
     },
     {
       "subject": "OrderModule",

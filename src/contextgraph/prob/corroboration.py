@@ -18,7 +18,7 @@ DETERMINISTIC_FILES = {
     "cicd.ttl": "urn:cicd",
 }
 _LITERAL_PREDICATES = {CTX.engine, CTX.businessPurpose, CTX.paramType, CTX.fieldType,
-                       CTX.operatorType, CTX.scheduledAt}
+                       CTX.operatorType, CTX.scheduledAt, CTX.governingLaw}
 _RELATED = {
     CTX.calls: (CTX.dependsOn, CTX.referencesService, CTX.invokesService),
     CTX.dependsOn: (CTX.referencesService,),
@@ -81,7 +81,52 @@ def _rdf_node(value):
     return value if isinstance(value, Identifier) else URIRef(value)
 
 
+class _NamedEvidenceGraph:
+    """Read patterns in an existing Oxigraph partition without copying it to RDFLib."""
+
+    def __init__(self, store, name):
+        from pyoxigraph import NamedNode
+
+        self.store, self.name = store, NamedNode(name)
+        self.identifier = URIRef(name)
+
+    def triples(self, pattern):
+        from ..contract_store import _node, _rdflib
+
+        try:
+            terms = tuple(_node(term) if term is not None else None for term in pattern)
+        except ValueError:
+            return
+        for quad in self.store.quads_for_pattern(*terms, self.name):
+            yield _rdflib(quad.subject), _rdflib(quad.predicate), _rdflib(quad.object)
+
+    def __contains__(self, pattern):
+        return next(self.triples(pattern), None) is not None
+
+    def subjects(self, predicate, target):
+        return (subject for subject, _, _ in self.triples((None, predicate, target)))
+
+    def objects(self, subject, predicate):
+        return (target for _, _, target in self.triples((subject, predicate, None)))
+
+    def value(self, subject, predicate):
+        return next(self.objects(subject, predicate), None)
+
+
 class EvidenceIndex:
+    @classmethod
+    def from_store(cls, directory):
+        """Read only structural, workflow and CI/CD named graphs."""
+        from pyoxigraph import Store
+
+        store = Store.read_only(str(directory))
+        available = {node.value for node in store.named_graphs() if hasattr(node, "value")}
+        index = cls()
+        index.graphs = [_NamedEvidenceGraph(store, name) for name in DETERMINISTIC_FILES.values() if name in available]
+        if not index.graphs:
+            raise ValueError("no deterministic named graphs found in the Oxigraph store")
+        return index
+
     def __init__(self, deterministic=None):
         if isinstance(deterministic, Dataset):
             self.graphs = sorted(deterministic.graphs(), key=lambda graph: str(graph.identifier))
@@ -93,16 +138,47 @@ class EvidenceIndex:
                 if None not in (s, p, o):
                     graph.add(tuple(_rdf_node(term) for term in (s, p, o)))
             self.graphs = [graph]
+        self.probabilistic = {}
+        for graph in self.graphs:
+            if (None, RDF.type, CTX.ProbabilisticClaim) not in graph:
+                continue
+            statements = {"probabilistic": set(), "deterministic": set()}
+            for kind, values in statements.items():
+                for kind_value in (Literal(kind), Literal(kind, datatype=XSD.string)):
+                    for record in graph.subjects(CTX.factType, kind_value):
+                        if (record, RDF.type, RDF.Statement) in graph:
+                            values.add(tuple(graph.value(record, prop) for prop in (RDF.subject, RDF.predicate, RDF.object)))
+            self.probabilistic[graph.identifier] = statements["probabilistic"] - statements["deterministic"]
 
     def triples(self, pattern):
         for graph in self.graphs:
             for triple in graph.triples(pattern):
-                if not any(str(kind) == "probabilistic" for kind in graph.objects(triple[0], CTX.factType)):
+                if (triple not in self.probabilistic.get(graph.identifier, ())
+                        and not any(str(kind) == "probabilistic" for kind in graph.objects(triple[0], CTX.factType))):
                     yield graph, triple
 
     def _known(self, term):
         return (next(self.triples((term, None, None)), None) is not None
                 or next(self.triples((None, None, term)), None) is not None)
+
+    def grounding(self, text, entities, limit=24):
+        """Bounded deterministic neighbors for source-local, unambiguous aliases."""
+        tokens = re.findall(r"[\w.-]{3,}", text)
+        names = dict.fromkeys([entity["text"] for entity in entities] + tokens)
+        predicates = (RDFS.label, RDF.type, CTX.implementedBy, CTX.dependsOn, CTX.calls,
+                      CTX.invokesService, CTX.referencesService)
+        result, seen = [], set()
+        for name in names:
+            subject = self.resolve(name)
+            if subject is None or subject in seen:
+                continue
+            seen.add(subject)
+            for predicate in predicates:
+                for graph, triple in self.triples((subject, predicate, None)):
+                    result.append({"graph": str(graph.identifier), "triple": [term.n3() for term in triple]})
+                    if len(result) >= limit:
+                        return result
+        return result
 
     def resolve(self, value, rdf_class=None):
         if not isinstance(value, str) or not value.strip():
@@ -240,8 +316,20 @@ def corroborate(claims: list, deterministic) -> list:
         observation = {"model": claim.get("model", ""), "provider": claim.get("provider", ""),
                        "model_id": claim.get("model_id", ""), "confidence": raw,
                        "evidence": list(claim.get("evidence") or [])}
+        source_support = claim.get("source_support", claim.get("document_support"))
+        if source_support is not None:
+            observation["source_support"] = source_support
+            observation["locations"] = claim.get("located_evidence") or claim.get("document_evidence", [])
         if key in by_key:
-            by_key[key]["model_observations"].append(observation)
+            unique = by_key[key]
+            unique["model_observations"].append(observation)
+            if (source_support == "DIRECT"
+                    and claim.get("model") == unique.get("model")
+                    and unique.get("source_support", unique.get("document_support")) == "DIRECT"):
+                for field in ("located_evidence", "document_evidence"):
+                    if field in claim:
+                        current = unique.get(field, [])
+                        unique[field] = [*current, *(item for item in claim[field] if item not in current)]
             continue
 
         status, evidence, counterevidence = "none", [], []

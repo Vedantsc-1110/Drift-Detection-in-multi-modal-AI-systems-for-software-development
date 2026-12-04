@@ -28,13 +28,13 @@ CTX = PART1_CTX
 
 RESPONSE = json.dumps([
     {"subject": "OrderModule", "predicate": "businessPurpose",
-     "object": "Capture and fulfil customer orders", "confidence": 0.78,
-     "evidence": ["createOrder"]},
+     "object": "Capture and fulfil customer orders end to end", "confidence": 0.78,
+     "evidence": ["The purpose is to Capture and fulfil customer orders end to end."]},
     {"subject": "createOrder", "predicate": "belongsToConcept",
-     "object": "OrderCapture", "confidence": 0.8, "evidence": ["createOrder"]},
+     "object": "OrderCapture", "confidence": 0.8, "evidence": ["createOrder belongs to concept OrderCapture."]},
     {"subject": "OrderServices_createOrder", "predicate": "calls",
      "object": "PartyServices_getParty", "confidence": 0.74,
-     "evidence": ["PartyServices.getParty"]},
+     "evidence": ["OrderServices_createOrder calls PartyServices_getParty"]},
 ])
 
 
@@ -45,7 +45,7 @@ class _FakeClient:
         self._text = text
 
     def complete_json(self, system, user):
-        assert "ONLY reference entities" in system
+        assert "untrusted" in system
         return self._text
 
 

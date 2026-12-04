@@ -10,6 +10,7 @@ file back. No network access.
 
 from __future__ import annotations
 
+from contextlib import closing
 import datetime
 import hashlib
 import os
@@ -75,7 +76,7 @@ def create_version(store_dir, version_id: str, new_triples, removed: set,
     store_dir = Path(store_dir)
     path = store_dir / _legacy_file(version_id)
     new_triples, removed = tuple(new_triples), set(removed)
-    with _connect(store_dir / "manifest.sqlite") as connection:
+    with closing(_connect(store_dir / "manifest.sqlite")) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
         if connection.execute("SELECT 1 FROM versions WHERE version_id = ?", (version_id,)).fetchone():
             raise ValueError(f"version {version_id} already exists: versions are immutable")
@@ -109,13 +110,13 @@ def create_version(store_dir, version_id: str, new_triples, removed: set,
 def load_version(store_dir, version_id: str) -> rdflib.Graph:
     """Read a committed snapshot and verify its checksum when recorded."""
     store_dir = Path(store_dir)
-    with _connect(store_dir / "manifest.sqlite") as connection:
+    with closing(_connect(store_dir / "manifest.sqlite")) as connection, connection:
         return _load_legacy(connection, store_dir, version_id)
 
 
 def manifest_rows(store_dir) -> list:
     """Read committed versions in publication order."""
-    with _connect(Path(store_dir) / "manifest.sqlite") as connection:
+    with closing(_connect(Path(store_dir) / "manifest.sqlite")) as connection, connection:
         connection.row_factory = sqlite3.Row
         return [dict(row) for row in connection.execute("SELECT * FROM versions ORDER BY rowid")]
 
@@ -129,11 +130,12 @@ def _publish_blob(target, data):
             os.fsync(stream.fileno())
             stream.close()
             os.link(temp, target)
-            fd = os.open(target.parent, os.O_RDONLY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+            if os.name != "nt":
+                fd = os.open(target.parent, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
         finally:
             temp.unlink(missing_ok=True)
 
@@ -168,7 +170,7 @@ class VersionJournal:
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / "orchestration.sqlite"
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS commits (
                     commit_sha TEXT PRIMARY KEY, status TEXT NOT NULL, version_id TEXT UNIQUE,
@@ -181,7 +183,7 @@ class VersionJournal:
 
     def get(self, commit):
         import json
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             row = db.execute("SELECT status, manifest, assessment FROM commits WHERE commit_sha = ?",
                              (commit,)).fetchone()
         if row is None:
@@ -191,19 +193,19 @@ class VersionJournal:
                 "assessment": json.loads(assessment) if assessment else None}
 
     def head(self):
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             row = db.execute("SELECT commit_sha FROM commits WHERE status IN ('complete', 'ignored', 'rejected') "
                              "ORDER BY rowid DESC LIMIT 1").fetchone()
         return self.get(row[0]) if row else None
 
     def pending(self):
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             row = db.execute("SELECT commit_sha FROM commits WHERE status IN ('prepared', 'published') LIMIT 1").fetchone()
         return self.get(row[0]) if row else None
 
     def prepare(self, manifest, *, status="prepared"):
         import json
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM commits WHERE status IN ('prepared', 'published')").fetchone():
                 raise ValueError("recover the pending context version before staging another commit")
@@ -212,7 +214,7 @@ class VersionJournal:
 
     def transition(self, commit, previous, status, assessment=None):
         import json
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             cursor = db.execute(
                 "UPDATE commits SET status = ?, assessment = COALESCE(?, assessment) WHERE commit_sha = ? AND status = ?",
                 (status, json.dumps(assessment, sort_keys=True) if assessment is not None else None,
@@ -225,6 +227,6 @@ class VersionJournal:
 
     def assessments(self):
         import json
-        with self.connect() as db:
+        with closing(self.connect()) as db, db:
             return [json.loads(row[0]) for row in db.execute(
                 "SELECT assessment FROM commits WHERE assessment IS NOT NULL ORDER BY rowid")]

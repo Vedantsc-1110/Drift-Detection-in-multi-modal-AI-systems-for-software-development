@@ -23,6 +23,13 @@ CURSOR = Annotated[int | None, Query(ge=1, le=2**53-1)]
 SOURCE_GRAPHS = (*GRAPH_FILES, "urn:bridges")
 
 
+def require_local_origin(request: Request):
+    """Reject browser-initiated mutations from other origins on the local API."""
+    origin = request.headers.get("origin")
+    if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}":
+        raise HTTPException(403, "cross-origin context mutation is disabled")
+
+
 def current_version(registry):
     if registry is not None:
         try:
@@ -48,7 +55,9 @@ def _assessment_row(event):
             "commit_sha": detail.get("commit_sha") or detail.get("trigger", {}).get("git", {}).get("commit_sha"),
             "agents": [{"agent": name, "assessment": result["assessment"], "categories": result["categories"],
                         "path_severity": result["path_severity"], "score": (result["severity"] or {}).get("score"),
-                        "remediation": result["remediation"], "patch_id": (result["patch"] or {}).get("patch_id")}
+                        "remediation": result["remediation"], "patch_id": (result["patch"] or {}).get("patch_id"),
+                        "decision_status": result.get("decision_status",
+                                                      "deferred" if result["assessment"] == "indeterminate" else "decided")}
                        for name, result in detail["agents"].items()]}
 
 
@@ -155,7 +164,8 @@ def attach_monitoring(app, store, registry, edge_props, *, orchestrator=None):
 
     @app.get("/context/drift/{event_id}/agents/{agent_id}/severity")
     def severity(event_id: int, agent_id: str):
-        return {"severity": verdict(event_id, agent_id)["severity"]}
+        item = verdict(event_id, agent_id)
+        return {"severity": item["severity"], "bounds": item.get("severity_bounds")}
 
     @app.get("/context/drift/{event_id}/agents/{agent_id}/remediation")
     def remediation(event_id: int, agent_id: str):
@@ -168,7 +178,10 @@ def attach_monitoring(app, store, registry, edge_props, *, orchestrator=None):
             if checkpoint:
                 receipts["agent_acknowledgement"] = {"agent": agent_id, "patch_id": patch["patch_id"],
                                                      "checkpoint": registry.snapshot_info(str(checkpoint))}
+        deferred = item.get("decision_status") == "deferred" or item["assessment"] == "indeterminate"
         return {"action": item["remediation"], "decision": item.get("decision"), "patch": patch,
+                "decision_status": "deferred" if deferred else "decided",
+                "execution": log.remediation_status(agent_id, patch["patch_id"]) if patch else None,
                 "status": receipts}
 
     @app.get("/context/drift/{event_id}/agents/{agent_id}/patch")
@@ -287,7 +300,8 @@ def attach_monitoring(app, store, registry, edge_props, *, orchestrator=None):
 
     if orchestrator is not None:
         @app.post("/context/orchestrate")
-        def orchestrate(revision: str = "HEAD"):
+        def orchestrate(request: Request, revision: str = "HEAD"):
+            require_local_origin(request)
             try:
                 return orchestrator.run(revision, trigger="api")
             except Exception as exc:

@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "subject": "Order Records",
+      "predicate": "mentionsEntity",
+      "object": "OrderHeader",
+      "confidence": 0.8,
+      "evidence": ["The supplier shall retain every OrderHeader record."]
+    }
+  ]
+}

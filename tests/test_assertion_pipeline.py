@@ -40,7 +40,7 @@ def native_fixture_partitions(tmp_path):
     sample_dir = FIXTURES / "llm"
     router = lambda name: Router(Recorded(sample_dir / name))
     module = code_semantic.extract_module_semantics(
-        "order", stage, router("recorded_order_semantic.json"), DATE)
+        "order", stage, router("recorded_native_order_semantic.json"), DATE)
     row = cuad.load_rows(FIXTURES / "cuad/sample_contracts.json")[0]
     contract = cuad.extract_contract(row, router("recorded_cuad_semantic.json"), stage, DATE)
     filing = edgar.extract_filing("ACME-2025-10K", FIXTURES / "edgar/sample_10k.txt",
@@ -64,6 +64,10 @@ def test_all_native_writers_output_statement_provenance(tmp_path):
     report = validate_partitions(partitions)
     assert report["conforms"], report["violations"][:12]
     assert all(s["total_assertions"] and s["observations"] for s in report["graphs"].values())
+    order = partitions["urn:ofbiz_semantic"]
+    assert (CTX["Module/order"], CTX.businessPurpose, Literal("order entry")) in order
+    assert any(str(value) == "This service supports order entry."
+               for value in order.objects(None, CTX.evidenceText))
 
 
 def test_migration_recovers_legacy_parameter_ownership(tmp_path):

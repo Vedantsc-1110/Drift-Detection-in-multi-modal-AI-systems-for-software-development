@@ -9,8 +9,11 @@ Outputs merge into one rdflib graph. No network access.
 from __future__ import annotations
 
 import hashlib
+import ast
+import io
 import json
 import subprocess
+import tokenize
 from pathlib import Path
 
 import rdflib
@@ -102,6 +105,45 @@ def source_module(path):
     return CTX["CodeModule/" + quote(str(path), safe="")]
 
 
+def python_imports(data):
+    """Capture statically written imports without executing the module."""
+    encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
+    tree = ast.parse(data.decode(encoding))
+    imports = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports.extend({"module": alias.name, "level": 0, "names": [], "line": node.lineno}
+                           for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imports.append({"module": node.module or "", "level": node.level,
+                            "names": [alias.name for alias in node.names], "line": node.lineno})
+    return imports
+
+
+def resolve_python_imports(path, imports, available):
+    """Resolve only imports that identify a unique tracked Python module."""
+    from pathlib import PurePosixPath
+
+    source = PurePosixPath(path)
+    package = list(source.parent.parts)
+    for item in imports:
+        level = item["level"]
+        if level and level > len(package):
+            continue
+        base = package[:len(package) - level + 1] if level else []
+        parts = base + item["module"].split(".") if item["module"] else base
+        candidates = [parts]
+        if isinstance(item["names"], list):
+            candidates.extend(parts + name.split(".") for name in item["names"] if name != "*")
+        for candidate in candidates:
+            if not candidate:
+                continue
+            stem = "/".join(candidate)
+            matches = [name for name in (stem + ".py", stem + "/__init__.py") if name in available]
+            if len(matches) == 1 and matches[0] != path:
+                yield matches[0], item["line"]
+
+
 def _parser_digest():
     from .. import contract_pipeline
     directory = Path(contract_pipeline.__file__).parent
@@ -170,13 +212,19 @@ def extract_commit(commit, previous, *, seed_path=None, timestamp, documents_dir
                     graph = data.decode("utf-8")
                     rdflib.Graph().parse(data=graph, format="turtle")
                 elif path.suffix.lower() in EXTENSIONS:
-                    entry = extract_source(stage, path)
+                    entry = extract_source(stage, path, source=data, digest=digest_file)
             except Exception as exc:
                 raise ValueError(f"extraction failed for {name}: {exc}") from exc
             if entry and any("recovered syntax errors" in message for message in entry["warnings"]):
                 raise ValueError(f"extraction failed for {name}: AST contains syntax errors")
             rows[name] = {"blob": blob.hexsha, "sha256": digest_file, "extraction": entry,
                           "source": path.suffix.lower() in SOURCE_SUFFIXES, "extracted_at": timestamp}
+            if path.suffix.lower() == ".py":
+                try:
+                    rows[name]["python_imports"] = python_imports(data)
+                except (SyntaxError, UnicodeError, LookupError) as exc:
+                    warnings.append(f"Python import analysis failed ({type(exc).__name__})")
+                    rows[name]["warnings"] = warnings
             if partition:
                 rows[name].update(partition=partition, rdf=graph, warnings=warnings)
             extracted.append(name)
@@ -239,6 +287,17 @@ def normalize_commit(root, cache, timestamp):
                 triple = (module, CTX.hasCodeArtifact, artifact)
                 structural.add(triple)
                 observe(structural, triple, witness)
+    available = {path for path, row in cache["files"].items() if row["source"] and path.endswith(".py")}
+    for path in sorted(available):
+        row = cache["files"][path]
+        for target, line in resolve_python_imports(path, row.get("python_imports", []), available):
+            triple = (source_module(path), CTX.dependsOn, source_module(target))
+            structural.add(triple)
+            witness = evidence(CTX.GitExtractor, file_uri(path), times[path], 1.0, "deterministic",
+                               f"line {line}", atLine=line, sourceHash=row["sha256"])
+            witness[CTX.sourceRepository] = URIRef(repository)
+            witness[CTX.extractionMethod] = Literal("python-ast-import")
+            observe(structural, triple, witness)
     for row in cache["files"].values():
         if row.get("partition"):
             partitions.setdefault(row["partition"], rdflib.Graph()).parse(data=row["rdf"], format="turtle")

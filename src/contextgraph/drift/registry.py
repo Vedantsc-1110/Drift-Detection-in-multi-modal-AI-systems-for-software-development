@@ -171,6 +171,7 @@ class ContextRegistry:
         return [f"CREATE GRAPH {uri.n3()}",
                 f"INSERT DATA {{ {_blocks(uri, graph)} }}",
                 f"COPY GRAPH {uri.n3()} TO GRAPH {TRUTH.n3()}",
+                f"CREATE SILENT GRAPH {TRUTH.n3()}",
                 f"DELETE WHERE {{ GRAPH {REGISTRY.n3()} {{ {STATE.n3()} {CTX.currentGroundTruth.n3()} ?v }} }}",
                 f"INSERT DATA {{ {_blocks(REGISTRY, metadata)} }}"]
 

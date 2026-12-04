@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "subject": "order",
+      "predicate": "businessPurpose",
+      "object": "order entry",
+      "confidence": 0.8,
+      "evidence": ["This service supports order entry."]
+    }
+  ]
+}

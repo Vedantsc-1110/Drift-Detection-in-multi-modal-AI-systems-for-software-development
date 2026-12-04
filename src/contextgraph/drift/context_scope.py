@@ -28,7 +28,7 @@ WEAK = {CTX.optionalDependency, CTX.weakDependency}
 RELATIONSHIPS = set(FORWARD) | set(REVERSE) | {CTX.assignedTo, CTX.changes, CTX.observed}
 
 
-def scope_paths(graphs, agent):
+def scope_paths(graphs, agent, *, roots=None, edge_allowed=None):
     """Return the strongest then shortest evidence path to each in-scope resource."""
     queue, result, sequence = [], {}, count()
     sources = {CTX.assignedTo: [agent["task"]], CTX.assignedSpecification: agent["specifications"],
@@ -39,6 +39,8 @@ def scope_paths(graphs, agent):
     for predicate, targets in sources.items():
         for target in sorted(targets):
             node = URIRef(target)
+            if roots is not None and node not in roots:
+                continue
             root_hops = int(predicate == CTX.dependsOn)
             heapq.heappush(queue, (False, root_hops, 1, next(sequence), node,
                                    [(agent_uri, predicate, node, "forward")]))
@@ -52,11 +54,11 @@ def scope_paths(graphs, agent):
         for graph in graphs:
             for triple in graph.triples((node, None, None)):
                 s, p, o = triple
-                if p in FORWARD and isinstance(o, URIRef):
+                if p in FORWARD and isinstance(o, URIRef) and (edge_allowed is None or edge_allowed(triple)):
                     moves.add((o, FORWARD[p], p in WEAK, (*triple, "forward")))
             for triple in graph.triples((None, None, node)):
                 s, p, o = triple
-                if p in REVERSE and isinstance(s, URIRef):
+                if p in REVERSE and isinstance(s, URIRef) and (edge_allowed is None or edge_allowed(triple)):
                     moves.add((s, REVERSE[p], False, (*triple, "reverse")))
         for target, cost, optional, step in sorted(moves):
             if target not in result:
