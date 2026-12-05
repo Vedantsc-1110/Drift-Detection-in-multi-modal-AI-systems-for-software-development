@@ -142,7 +142,7 @@ older consumers. Both passes leave the inputs untouched and report
 violations. This command may exit with status 1 when validating older
 extractions with subject-only evidence.
 
-The checked-in [legacy migration report](../outputs/assertion-validation-report.json)
-evaluates the OFBiz Order ledger. The [fixture report](../outputs/assertion-validation-fixtures.json)
+The checked-in [legacy migration report](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/outputs/assertion-validation-report.json)
+evaluates the OFBiz Order ledger. The [fixture report](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/outputs/assertion-validation-fixtures.json)
 exercises all seven source writers with repository fixtures and recorded model
 responses. These runs measure graph conformance and evidence coverage.

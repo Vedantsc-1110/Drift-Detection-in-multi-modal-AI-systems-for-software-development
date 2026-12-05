@@ -9,6 +9,7 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 EXP = PROJECT_ROOT / "experiments" / "context-identification"
 EVAL = EXP / "eval.py"
+pytestmark = pytest.mark.skipif(not EVAL.is_file(), reason="Research experiment files are packaged on main")
 
 
 def _run(*args):

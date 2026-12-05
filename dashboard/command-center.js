@@ -1006,6 +1006,13 @@ async function eventView(root, params) {
 async function evaluationView(root) {
   const evidence = await read("/workbench/evaluation");
   if (!root.isConnected) return;
+  if (evidence.available === false) {
+    const results = h("a", "button", "Open published research results");
+    results.href = evidence.results_url;
+    root.replaceChildren(heading("Evaluation", evidence.reason), results);
+    return;
+  }
+  if (!root.isConnected) return;
   const tests = evidence.test_runs.clean_final;
   const ofbiz = evidence.ofbiz;
   const hybrid = evidence.cuad.methods?.hybrid;

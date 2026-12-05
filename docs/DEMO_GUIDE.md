@@ -39,4 +39,4 @@ The checkout agent writes a first draft, saves a work checkpoint, receives the r
 
 After a provider failure during replanning or generation, resume the same pending demo with `python scripts/demo_drift_orchestration.py --out .tools/demo-live --resume-live --model-timeout 600`. The command uses the existing patch and verifies that the store still points to the recorded context version.
 
-This demonstrates local agent execution on a small synthetic Java project. The separate single-agent OFBiz source review command is documented in the [agent runtime report](REAL_AGENT_INTEGRATION.md). The proposal's three real-agent OFBiz scenario remains a separate acceptance requirement.
+This demonstrates local agent execution on a small synthetic Java project. The separate single-agent OFBiz source review command is documented in the [agent runtime report](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/docs/REAL_AGENT_INTEGRATION.md). The proposal's three real-agent OFBiz scenario remains a separate acceptance requirement.

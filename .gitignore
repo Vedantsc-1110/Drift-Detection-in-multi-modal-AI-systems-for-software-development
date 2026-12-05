@@ -45,9 +45,12 @@ stores/
 *.db-shm
 *.db-wal
 
-# Default runtime output. Previously tracked archives remain versioned.
+# Runtime output and optional local research data. Published artifacts are on main.
 /outputs/
-# Curated results in /evaluation/, /outputs-deps/, and /dist/ are versioned.
+/outputs-deps/
+/evaluation/
+/dataset/
+/dist/
 
 # Full Apache OFBiz source tree (pinned read-only at dataset/apache-ofbiz-24.09.07,
 # ~114 MB; NOT redistributed — manifests + deterministic extracted artifacts in
@@ -68,7 +71,6 @@ build/
 *.egg
 *.whl
 pip-wheel-metadata/
-# dist/ intentionally contains the published research dataset.
 
 # JavaScript dependencies and package-manager caches
 node_modules/

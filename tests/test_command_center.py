@@ -65,8 +65,8 @@ def test_sources_are_scoped_to_graph_and_configured_root(tmp_path):
             assert result["edges"][0]["to"] == center
             assert api.get(path, params={"uri": "x:> }"}).status_code == 400
             evaluation = api.get("/workbench/evaluation").json()
-            assert evaluation["test_runs"]["clean_final"]["passed"] > 0
-            assert evaluation["ofbiz"]["inventory"]["coverage"]["n"] > 0
+            assert evaluation["available"] is False
+            assert evaluation["results_url"].endswith("/tree/main/evaluation/final-research")
     finally:
         store.close()
 
@@ -183,7 +183,7 @@ def test_command_center_browser_with_git_demo(tmp_path):
             expect(page.get_by_role("link", name="Open assessment")).to_be_visible()
             page.get_by_role("button", name="Close inspector").click()
             page.get_by_role("link", name="Evaluation", exact=True).click()
-            expect(page.get_by_role("heading", name="Research limitations")).to_be_visible()
+            expect(page.get_by_role("link", name="Open published research results")).to_be_visible()
             assert not problems, problems
 
             page.set_viewport_size({"width": 390, "height": 840})

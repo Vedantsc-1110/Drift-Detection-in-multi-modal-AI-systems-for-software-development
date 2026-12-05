@@ -119,5 +119,5 @@ and provenance.
 
 The CUAD and SEC corpus commands use source-backed extraction by default.
 Enable optional relationship extraction with `--semantic`. The
-[public corpus guide](public-corpora.md) documents source setup, output
+[public corpus guide](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/docs/public-corpora.md) documents source setup, output
 validation and upstream smoke tests.

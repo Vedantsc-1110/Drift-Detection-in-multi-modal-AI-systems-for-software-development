@@ -186,7 +186,7 @@ Click a node, arrow, source link, checkpoint, finding, or event to see details i
 - **Witness.** Read the file or page, line or section, extractor or model, time, confidence, and source hash when available. **Support type** describes how direct the evidence is. **Bridge status** describes the status of a link between different sources.
 - **Checkpoint, finding, or event.** See the recorded details and expand the raw entry for more information. Assessment events link back to **Drift Detection**.
 
-A source hash is a fingerprint of the file at the time it was read. It helps you tell whether your current file is the same revision. A missing witness means the selected graph did not return detailed evidence for the fact. [How model-assisted facts are checked](PROBABILISTIC_EXTRACTION_REPORT.md).
+A source hash is a fingerprint of the file at the time it was read. It helps you tell whether your current file is the same revision. A missing witness means the selected graph did not return detailed evidence for the fact. [How model-assisted facts are checked](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/docs/PROBABILISTIC_EXTRACTION_REPORT.md).
 
 ## 5. Agent Monitoring
 
@@ -251,7 +251,7 @@ Read these three fields separately.
 | **Acknowledgment** | Whether the agent recorded that it accepted the patch. |
 | **Execution** | Whether the agent's integration recorded an attempt, success, failure, or other execution state. An **Execution error** explains a recorded failure when available. |
 
-Use the **Patch ID** to find the same update in Event Timeline. Opening this page does not apply a patch. The FinPay observer demo can show queued delivery without acknowledgment or execution. [Agent execution and approvals](REMEDIATION_EXECUTION_REPORT.md).
+Use the **Patch ID** to find the same update in Event Timeline. Opening this page does not apply a patch. The FinPay observer demo can show queued delivery without acknowledgment or execution. [Agent execution and approvals](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/docs/REMEDIATION_EXECUTION_REPORT.md).
 
 ## 9. Event Timeline
 
@@ -270,20 +270,7 @@ The default **Flow chart** groups events into **Source change → Extraction →
 
 [Open Evaluation](http://127.0.0.1:8017/command-center#evaluation).
 
-This page shows earlier research and test results. It does not measure your current workspace when you open it.
-
-| Card | What the recorded result means |
-| --- | --- |
-| **Clean-suite passes** | The recorded Windows test run passed 449 tests, skipped 13, and had no failures or errors. Open the test details to see individual results. |
-| **OFBiz inventory coverage** | The extractor found 4,065 of 4,065 declarations in the scored XML and Java sample. Open **Inventory limitations** to see what was outside that check. |
-| **CUAD excerpt accuracy** | The tested method selected the correct governing-law excerpt in 48 of 50 sampled cases. The result describes that task. |
-| **Verified query answers** | The strict graph answered 5 of 10 predefined questions under its evidence rules. See **Research limitations** for the separate graph validation outcome. |
-
-**Drift detection latency** shows how long earlier test cases took at different graph sizes. The **median** is the middle result. The **95th percentile** is the time that about 95% of those runs finished within. The 500-fact case recorded about **560 ms median** and **1,802 ms** at the 95th percentile across 60 runs.
-
-**Benchmarked extraction** reports the earlier full OFBiz run. It recorded 8,503,614 statements, roughly 29 minutes of elapsed time, and about 654 MiB of peak memory. The saved verdicts matched across 30 repeat runs in the tested setup.
-
-Open **Research limitations** for the areas that still need evidence, including broader business claim review, real cross-source links, SEC filings, and a three-agent live trial. [Research results](RESEARCH_RESULTS_AND_DISCUSSION.md) · [Known limits](KNOWN_LIMITATIONS.md) · [Raw results](../evaluation/final-research/results.json)
+On the minimal branch, **Evaluation** links to the published research records on main. The local dashboard shows runtime evidence and does not include the archived benchmark files.
 
 ## Walk through the FinPay demonstration
 

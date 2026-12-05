@@ -1,8 +1,0 @@
-{
-  "claims": [
-    {"subject":"TapGateway","predicate":"dependsOn","object":"FareLedger","confidence":0.70,"evidence":["TapGateway depends on FareLedger"]},
-    {"subject":"FareLedger","predicate":"dependsOn","object":"CurrencyTable","confidence":0.88,"evidence":["FareLedger depends on CurrencyTable"]},
-    {"subject":"TapGateway","predicate":"dependsOn","object":"FareLedgerArchive","confidence":0.82,"evidence":["FareLedgerArchive shares a name with FareLedger"]},
-    {"subject":"CurrencyTable","predicate":"dependsOn","object":"FareLedger","confidence":0.62,"evidence":["FareLedger uses CurrencyTable"]}
-  ]
-}

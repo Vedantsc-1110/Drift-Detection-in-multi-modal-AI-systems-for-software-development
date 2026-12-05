@@ -33,7 +33,9 @@ UNRESOLVED = PROJECT_ROOT / "outputs-deps" / "order-unresolved.json"
 QUESTIONS = PROJECT_ROOT / "evaluation" / "questions.yaml"
 STRUCTURAL = PROJECT_ROOT / "evaluation" / "structural-gold.yaml"
 
-needs_store = pytest.mark.skipif(not STORE.is_dir(), reason="stores/order-deps missing; run pipeline first")
+needs_store = pytest.mark.skipif(not STORE.is_dir() or not all(
+    artifact.is_file() for artifact in (FACTS, MANIFEST, UNRESOLVED, QUESTIONS, STRUCTURAL)
+), reason="Order store or archived research inputs are missing")
 
 
 @pytest.fixture(scope="module")

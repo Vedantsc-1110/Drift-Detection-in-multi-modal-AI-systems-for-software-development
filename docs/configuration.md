@@ -64,5 +64,5 @@ python scripts/extract_public_corpora.py edgar --as-of 2025-12-31 \
   --cache-dir .cache/public-corpora --out outputs/canonical
 ```
 
-The [public corpora guide](public-corpora.md) covers CUAD and SEC source
+The [public corpora guide](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/docs/public-corpora.md) covers CUAD and SEC source
 provenance, caches, and diagnostics.

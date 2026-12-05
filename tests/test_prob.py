@@ -77,6 +77,8 @@ def test_propose_rejects_non_json():
     assert facts == [] and errors
 
 
+@pytest.mark.skipif(not (PROJECT_ROOT / "outputs/order-facts.jsonl").is_file(),
+                    reason="Archived Order extraction is packaged on main")
 def test_collect_example_services_real_facts():
     facts = [json.loads(x) for x in (PROJECT_ROOT / "outputs" / "order-facts.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
     services = collect_example_services(facts, RESERVATIONS)

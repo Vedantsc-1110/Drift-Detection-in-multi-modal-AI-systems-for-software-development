@@ -4,7 +4,7 @@ Reviewed 2026-10-17. This contract belongs to the earlier September extraction
 brief, whose section references differ from the supplied Revision 2 Word
 proposal. It defines the implemented extraction interchange; it is not the
 Revision 2 twelve-type agent/specification schema. See
-[implementation status](docs/implementation-status.md).
+[implementation status](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/docs/implementation-status.md).
 
 The consolidated project lives at this repository root. Shared Python
 helpers are imported within that package. Parts exchange extracted data through
@@ -221,4 +221,4 @@ Configuration uses JSON literals in `ctx:automationConfiguration` and
 `ctx:usesSecret` hold names. `ctx:runCommand` holds a redacted shell summary.
 
 Relationship observations in both graphs carry the source location, extractor,
-and source hash. See [workflow extraction syntax and limits](HowToRun.md#extract-airflow-and-github-actions-workflows).
+and source hash. See [workflow extraction syntax and limits](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/HowToRun.md#extract-airflow-and-github-actions-workflows).

@@ -13,4 +13,4 @@
 | Durability | Tests exercise duplicate triggers, serialized concurrent calls, replay and committed-version recovery in the supported single-writer deployment. Independent distributed writers and networked agent delivery lack acceptance evidence. |
 | Research timing and productivity | The measured local drift median at 500 triples exceeded the target. Work preservation and restart reductions were measured with an executable synthetic task, with no production productivity validation. |
 
-[Detailed evidence and scope](FINAL_IMPLEMENTATION_REPORT.md) · [Measured target comparison](RESEARCH_RESULTS_AND_DISCUSSION.md)
+[Detailed evidence and scope](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/docs/FINAL_IMPLEMENTATION_REPORT.md) · [Measured target comparison](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/docs/RESEARCH_RESULTS_AND_DISCUSSION.md)

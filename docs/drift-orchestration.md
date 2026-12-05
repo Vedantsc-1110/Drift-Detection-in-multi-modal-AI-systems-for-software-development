@@ -95,7 +95,7 @@ only after confirming the external action. The event log keeps Git,
 extraction, validation, publication, assessment, severity, recommendations,
 patches, delivery, acknowledgments and failures.
 
-The [run guide](../HowToRun.md#run-git-to-remediation-orchestration) includes
+The [run guide](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/HowToRun.md#run-git-to-remediation-orchestration) includes
 the three-observer demo. Agent A takes the unaffected catalog role in this
 adaptation. The payment commit author is separate from the three observed
 agents. The Java return-type change is an actual extracted fact.

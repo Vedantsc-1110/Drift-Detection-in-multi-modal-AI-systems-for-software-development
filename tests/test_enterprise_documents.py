@@ -228,6 +228,7 @@ class CorpusProvider:
         return '{"claims": []}'
 
 
+@pytest.mark.skipif(not MANIFEST.is_file(), reason="Enterprise research corpus is packaged on main")
 def test_34_document_corpus_emits_grounded_facts_with_real_readers_and_ner(tmp_path):
     manifest = yaml.safe_load(MANIFEST.read_text())
     records = manifest["documents"]

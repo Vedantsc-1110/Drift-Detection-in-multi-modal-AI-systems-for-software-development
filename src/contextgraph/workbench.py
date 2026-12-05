@@ -13,6 +13,8 @@ from pyoxigraph import Literal
 from .graph_edges import graph_edges
 
 EVALUATION = Path(__file__).resolve().parents[2] / "evaluation" / "final-research"
+RESEARCH_RESULTS = ("https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development"
+                    "/tree/main/evaluation/final-research")
 SOURCE_PATTERN = """{
   ?subject (prov:hadPrimarySource|ctx:definedIn) ?source .
   FILTER NOT EXISTS { ?subject a rdf:Statement }
@@ -154,7 +156,10 @@ def attach_workbench(app, store, prefixes, browse_values, iri, edge_props, sourc
     def evaluation():
         try:
             return _evaluation()
-        except (FileNotFoundError, ValueError, KeyError) as exc:
+        except FileNotFoundError:
+            return {"available": False, "reason": "Published research results are packaged on the full main branch.",
+                    "results_url": RESEARCH_RESULTS}
+        except (ValueError, KeyError) as exc:
             raise HTTPException(503, "published evaluation evidence is unavailable") from exc
 
     @app.get("/workbench/neighborhood")

@@ -72,7 +72,7 @@ For a partial checkpoint, the detector can recover comparison facts from
 its pinned version along typed paths rooted in observed work. Deferred
 decisions have `decision_status: "deferred"` and carry no patch. An
 assessment can include severity bounds when impact or factors remain uncertain.
-[Incomplete-context evaluation](INCOMPLETE_CONTEXT_EVALUATION.md)
+[Incomplete-context evaluation](https://github.com/Vedantsc-1110/Drift-Detection-in-multi-modal-AI-systems-for-software-development/blob/main/docs/INCOMPLETE_CONTEXT_EVALUATION.md)
 An unaffected verdict requires sufficient coverage. Each affected
 verdict includes the dependency path, RDF terms and available
 statement evidence. A direct or same-resource impact is HIGH, two or

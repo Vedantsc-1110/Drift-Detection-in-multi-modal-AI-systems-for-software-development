@@ -105,6 +105,7 @@ def test_exports_keep_abstentions_and_unavailable_precision(tmp_path):
     assert metrics[0]["value"] == ""
 
 
+@pytest.mark.skipif(not (REPO / "evaluation/system").is_dir(), reason="Research benchmark is packaged on main")
 def test_replay_reports_mocks_and_comparable_methods():
     report = replay_ablation(REPO / "evaluation/system", Timings())
     assert report["origin"] == "mocked-provider-synthetic-input"
@@ -124,6 +125,7 @@ def test_toy_recovery_marks_stale_outputs_and_deferrals():
     assert not deferred["completed"]
 
 
+@pytest.mark.skipif(not (REPO / "evaluation/system").is_dir(), reason="Research benchmark is packaged on main")
 def test_holdout_excludes_tuning_and_keeps_scope_complete():
     cases = holdout(REPO / "evaluation/system")
     ids = {case["id"] for case, _ in cases}
