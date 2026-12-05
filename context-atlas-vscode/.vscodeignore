@@ -1,0 +1,6 @@
+test/**
+scripts/**
+.vscode-test/**
+dist/**
+*.vsix
+*.log

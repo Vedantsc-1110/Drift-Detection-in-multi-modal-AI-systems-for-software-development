@@ -4,6 +4,10 @@ Context Atlas is a local research prototype for extracting enterprise context in
 
 The primary specification is [Context_Project_Proposal_Final.pdf](Context_Project_Proposal_Final.pdf). The companion [Revision 2 design](Context_Drift_Detection_Complete_Proposal.docx) specifies a different remediation decision table. Both policies are documented. The running orchestrator uses Revision 2.
 
+## VS Code extension
+
+Context Atlas Agents runs Gemini-backed agents in VS Code, shows drift and corrective actions, and lets you review proposed edits before applying them. It builds and runs independently of the Python server. [Install, build, and test the VS Code extension](context-atlas-vscode/README.md).
+
 ## Install
 
 Use Python 3.14 and Git to reproduce the Windows acceptance environment. The research inventory additionally uses a JDK supporting Java source-file execution. Install on a machine that can fetch the pinned packages and spaCy model, or use an approved offline package mirror.

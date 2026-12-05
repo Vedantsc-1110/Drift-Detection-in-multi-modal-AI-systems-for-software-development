@@ -1,0 +1,36 @@
+{
+  "name": "context-atlas-agents",
+  "displayName": "Context Atlas Agents",
+  "description": "Run Gemini agents with drift detection, targeted recovery and reviewable edits.",
+  "version": "0.1.4",
+  "publisher": "context-atlas-local",
+  "license": "UNLICENSED",
+  "engines": {"vscode": "^1.106.0"},
+  "categories": ["AI", "Other"],
+  "main": "./src/extension.js",
+  "capabilities": {"untrustedWorkspaces": {"supported": false}, "virtualWorkspaces": {"supported": false}},
+  "activationEvents": ["onCommand:contextAtlasAgents.open"],
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {"id": "context-atlas-agents", "title": "Context Atlas Agents", "icon": "$(hubot)"}
+      ]
+    },
+    "views": {
+      "context-atlas-agents": [
+        {"id": "contextAtlasAgents.sidebar", "name": "Context Atlas Agents", "type": "webview", "icon": "$(hubot)"}
+      ]
+    },
+    "commands": [
+      {"command": "contextAtlasAgents.open", "title": "Context Atlas Agents: Open"},
+      {"command": "contextAtlasAgents.key", "title": "Context Atlas Agents: Set Gemini API Key"},
+      {"command": "contextAtlasAgents.clearKey", "title": "Context Atlas Agents: Clear Gemini API Key"}
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/core.test.js",
+    "test:vscode": "node scripts/test-vscode.js",
+    "demo:live": "node scripts/demo-live.js",
+    "package": "npx --yes @vscode/vsce@4.1.1 package --allow-missing-repository --skip-license --out context-atlas-agents-0.1.4.vsix"
+  }
+}
