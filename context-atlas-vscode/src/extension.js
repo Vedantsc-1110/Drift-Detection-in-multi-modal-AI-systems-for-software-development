@@ -8,10 +8,12 @@ const {randomBytes} = require("node:crypto");
 const {Gemini, GeminiHttpError} = require("./provider");
 const {Run, validPath} = require("./engine");
 const {applyApproved, checkContents, readApproved, samePath} = require("./workspace");
+const {decodeConnection, WebsiteBridge} = require("./website");
 
 const namespace = "contextAtlasAgents";
 const apiSecret = namespace + ".geminiKey";
 const modelPreference = namespace + ".geminiModel";
+const websiteSecret = namespace + ".websiteConnection";
 const viewId = namespace + ".sidebar";
 const scheme = "context-atlas-draft";
 const maximumRunsInView = 500;
@@ -23,7 +25,16 @@ async function activate(context) {
   let root;
   let hasKey = Boolean(await context.secrets.get(apiSecret));
   let currentModel = hasKey ? context.globalState.get(modelPreference) : undefined;
+  let website = null;
+  let websiteStatus = "Standalone mode. Pair to use the project graph.";
+  const savedWebsite = await context.secrets.get(websiteSecret);
+  if (savedWebsite) {
+    try { website = connectWebsite(decodeConnection(savedWebsite)); websiteStatus = "Saved website pairing."; }
+    catch { await context.secrets.delete(websiteSecret); }
+  }
   let choosingModel = false;
+  let modelChoice;
+  let modelStage;
   let modelError;
   let busy = false;
   let applying = false;
@@ -39,6 +50,35 @@ async function activate(context) {
   async function report(operation) {
     try { return await operation(); }
     catch (error) { vscode.window.showErrorMessage(error.message); }
+  }
+
+  function connectWebsite(connection) {
+    return new WebsiteBridge(connection, status => { websiteStatus = status; publish(); });
+  }
+
+  async function pairWebsite() {
+    if (busy || applying) return;
+    const value = await vscode.window.showInputBox({title: "Context Atlas Agents · Add website connection",
+      prompt: "Paste the code from Extension Analytics on your project's website and press Enter.",
+      placeHolder: "Paste website connection code here", password: true, ignoreFocusOut: true});
+    if (!value) return;
+    const connectionCode = value.trim();
+    const next = connectWebsite(decodeConnection(connectionCode));
+    await next.graph([]);
+    await context.secrets.store(websiteSecret, connectionCode);
+    website?.close();
+    website = next;
+    publish();
+    vscode.window.showInformationMessage("Context Atlas website connected.");
+  }
+
+  async function disconnectWebsite() {
+    if (busy || applying) return;
+    website?.close();
+    website = null;
+    await context.secrets.delete(websiteSecret);
+    websiteStatus = "Standalone mode. Pair to use the project graph.";
+    publish();
   }
 
   async function setKey() {
@@ -61,22 +101,33 @@ async function activate(context) {
     requireTrust();
     if (choosingModel || busy || applying) return;
     choosingModel = true;
+    const cancellation = new vscode.CancellationTokenSource();
+    const abort = new AbortController();
+    const subscription = cancellation.token.onCancellationRequested(() => abort.abort());
+    modelChoice = cancellation;
+    modelStage = "Fetching models from Gemini…";
     modelError = undefined;
     publish();
     try {
       const key = await context.secrets.get(apiSecret);
       if (!key) throw Error("Set the Gemini API key first.");
       const client = new Gemini(key);
-      let models = await client.models();
+      let models = await client.models(AbortSignal.any([abort.signal, AbortSignal.timeout(12_000)]));
       if (!models.length) throw Error("This Gemini key has no supported text models.");
       let unavailable;
       while (models.length) {
+        modelStage = "Choose a model in the picker at the top of VS Code.";
+        publish();
         const chosen = await vscode.window.showQuickPick(models, {title: "Choose a Gemini model",
-          placeHolder: unavailable ? unavailable + " was unavailable. Choose another model." : "Select a text model"});
-        if (!chosen) return;
+          placeHolder: unavailable ? unavailable + " was unavailable. Choose another model." : "Select a text model"},
+        cancellation.token);
+        if (!chosen || cancellation.token.isCancellationRequested) return;
         client.model = chosen;
         try {
-          const probe = await client.generate("probe", {});
+          modelStage = "Checking access to " + chosen + "…";
+          publish();
+          const probe = await client.generate("probe", {}, AbortSignal.any([abort.signal, AbortSignal.timeout(20_000)]));
+          abort.signal.throwIfAborted();
           if (!probe.ready) throw Error("The model did not pass the structured output check.");
         } catch (error) {
           if (!(error instanceof GeminiHttpError) || error.status !== 404) throw error;
@@ -91,9 +142,18 @@ async function activate(context) {
         return;
       }
     } catch (error) {
-      modelError = error.message;
-      throw error;
-    } finally { choosingModel = false; publish(); }
+      if (cancellation.token.isCancellationRequested) return;
+      const timedOut = error.name === "TimeoutError" || error.cause?.name === "TimeoutError";
+      modelError = timedOut ? "Gemini did not respond in time. Check your connection, then try again." : error.message;
+      throw Error(modelError);
+    } finally {
+      subscription.dispose();
+      cancellation.dispose();
+      modelChoice = undefined;
+      modelStage = undefined;
+      choosingModel = false;
+      publish();
+    }
   }
 
   async function modelFailed(error, requestedModel) {
@@ -108,8 +168,9 @@ async function activate(context) {
 
   function publish() {
     if (!view) return;
-    view.webview.postMessage({type: "state", hasKey, model: currentModel, modelError, choosingModel, busy, applying, run: run && {
-      state: run.state, plan: run.plan,
+    view.webview.postMessage({type: "state", hasKey, model: currentModel, modelError, modelStage, choosingModel, busy, applying,
+      websiteStatus, websitePaired: Boolean(website), run: run && {
+      state: run.state, plan: run.plan, paired: Boolean(run.website),
       agents: run.agents.map(({id, state, repairs, steps, error}) => ({id, state, repairs, steps, error})),
       stale: run.stale, canApply: run.canApply, manualTests: run.manualTests,
       edits: [...run.accepted.values()].map(({path: relative, agent}) => ({path: relative, agent})),
@@ -162,15 +223,18 @@ async function activate(context) {
       const consent = await vscode.window.showWarningMessage(
         "Send the task and " + readable.length + " project file names to Google Gemini for planning? " +
           "Source contents are shared after you approve the plan." +
+          (website ? " The paired local website also receives agent status and drift activity." : "") +
           (inventoryTruncated ? " The inventory is limited to the first 5,000 candidates." : ""),
         {modal: true}, "Send for planning");
       if (consent !== "Send for planning") return;
       previews.clear();
       let nextDirectory;
+      const runWebsite = website;
       const next = new Run({prompt: task, scope: {readable, writable: newPaths, contracts, discover: true, inventoryTruncated},
-        provider: new Gemini(key, currentModel), readFiles: read, checkDraft: checkContents,
+        provider: new Gemini(key, currentModel), readFiles: read, checkDraft: checkContents, website: runWebsite,
         journal(record) {
           appendFileSync(path.join(nextDirectory, "events.jsonl"), JSON.stringify(record) + "\n", {mode: 0o600});
+          runWebsite?.enqueue(record);
           queueMicrotask(publish);
         },
         async saveCheckpoint(agent, checkpoint) {
@@ -202,15 +266,17 @@ async function activate(context) {
     } finally { busy = false; publish(); }
   }
 
-  async function start() {
+  async function start(shareAssignments) {
     if (!run || busy || run.state !== "awaiting_approval") return;
     busy = true;
     publish();
     try {
       const accepted = await vscode.window.showWarningMessage(
-        "Approve these assignments and share the source text from the listed files and proposed edits with Google Gemini?",
+        "Approve these assignments and share the source text from the listed files and proposed edits with Google Gemini?" +
+          (run.website ? " Relevant facts from the paired knowledge graph are also included." : "") +
+          (run.website && shareAssignments ? " Agent roles and assignments shown in this plan are shared with the local dashboard." : ""),
         {modal: true}, "Approve and run");
-      if (accepted === "Approve and run") await run.execute();
+      if (accepted === "Approve and run") await run.execute({shareAssignments: Boolean(run.website && shareAssignments)});
     }
     catch (error) {
       if (run.state !== "cancelled") {
@@ -241,6 +307,7 @@ async function activate(context) {
         "Apply the " + run.accepted.size + " reviewed file changes to the workspace?",
         {modal: true}, "Apply reviewed changes");
       if (approved !== "Apply reviewed changes") return;
+      await run.validateGraph();
       await applyApproved(vscode, root, run);
       run.state = "applied";
       run.event("changes_applied", {paths: [...run.accepted.keys()]});
@@ -291,9 +358,12 @@ async function activate(context) {
         case "ready": publish(); break;
         case "key": await setKey(); publish(); break;
         case "model": if (!busy && !applying) await chooseModel(); break;
+        case "cancelModel": modelChoice?.cancel(); break;
+        case "pairWebsite": await pairWebsite(); break;
+        case "disconnectWebsite": await disconnectWebsite(); break;
         case "plan": if ([message.task, message.additions, message.rules].every(value => typeof value === "string"))
           await plan(message.task, message.additions, message.rules); break;
-        case "start": await start(); break;
+        case "start": await start(message.shareAssignments === true); break;
         case "stop": if (busy) run?.stop(); publish(); break;
         case "diff": await openFileDiff(message.path); break;
         case "apply": await apply(); break;
@@ -331,6 +401,7 @@ async function activate(context) {
       {webviewOptions: {retainContextWhenHidden: true}}),
     vscode.commands.registerCommand(namespace + ".open", () => report(open)),
     vscode.commands.registerCommand(namespace + ".key", () => report(setKey)),
+    vscode.commands.registerCommand(namespace + ".addConnection", () => report(pairWebsite)),
     vscode.commands.registerCommand(namespace + ".clearKey", () => report(async () => {
       if (busy || applying || choosingModel) return;
       await context.secrets.delete(apiSecret);
@@ -340,7 +411,7 @@ async function activate(context) {
       await context.globalState.update(modelPreference, undefined);
       publish();
     })),
-    {dispose() { if (busy) run?.controller.abort(); }});
+    {dispose() { modelChoice?.cancel(); if (busy) run?.controller.abort(); website?.close(); }});
 }
 
 function html() {
@@ -363,12 +434,20 @@ label { display: block; margin: 12px 0 4px; } .hint { color: var(--vscode-descri
 <button data-action="key" aria-describedby="key-help">Enter Gemini API key</button>
 <p id="key-state" role="status">Checking for a saved key…</p>
 <button data-action="model" disabled>Choose Gemini model</button>
-<p id="model" role="status">No model selected</p><p id="model-error" role="alert" hidden></p></header>
+<button data-action="cancelModel" hidden>Cancel model check</button>
+<p id="model" role="status">No model selected</p><p id="model-error" role="alert" hidden></p>
+<h2>Website connection</h2>
+<p id="website-help" class="hint">Get a connection code from your project's Extension Analytics page. Then paste it into the box at the top of VS Code.</p>
+<p id="website-status" role="status">Standalone mode.</p>
+<button data-action="pairWebsite" aria-describedby="website-help">Add website connection</button>
+<button data-action="disconnectWebsite" disabled>Disconnect</button></header>
 <section><label for="task">Original task</label><textarea id="task" rows="6" maxlength="12000"></textarea>
 <p class="hint">Agents find the relevant files in your open project. Review their file choices before you run the plan.</p>
 <details><summary>Optional file scope and protected API signatures</summary>
 <label for="additions">New files (one exact relative path per line)</label><textarea id="additions" rows="2"></textarea>
 <label for="rules">Text to preserve (path | exact text)</label><textarea id="rules" rows="2"></textarea></details>
+<div id="assignment-sharing" hidden><label><input type="checkbox" id="share-assignments" checked>
+Show agent roles and assignments on the paired local dashboard</label></div>
 <button data-action="plan" disabled>Draft plan</button><button data-action="start" disabled>Approve and run</button>
 <button data-action="stop" disabled>Cancel run</button></section>
 <section><h2>Run status</h2><p id="state" role="status">No run yet.</p><div id="agents"></div><div id="plan"></div></section>
@@ -395,7 +474,8 @@ const button = (parent, label, callback) => {
 };
 for (const item of document.querySelectorAll('[data-action]')) item.addEventListener('click', () => {
   send(item.dataset.action, item.dataset.action === 'plan' ? {task: get('task').value,
-    additions: get('additions').value, rules: get('rules').value} : {});
+    additions: get('additions').value, rules: get('rules').value} :
+    item.dataset.action === 'start' ? {shareAssignments: get('share-assignments').checked} : {});
 });
 window.addEventListener('message', ({data}) => {
   if (data.type !== 'state') return;
@@ -403,15 +483,22 @@ window.addEventListener('message', ({data}) => {
   get('key-state').textContent = data.hasKey ? 'Gemini API key saved.' : 'Gemini API key required.';
   document.querySelector('[data-action="key"]').textContent = data.hasKey ? 'Replace Gemini API key' : 'Enter Gemini API key';
   get('key-help').hidden = data.hasKey;
-  get('model').textContent = data.choosingModel ? 'Checking available Gemini models…' : data.model || 'No model selected';
+  get('model').textContent = data.modelStage || data.model || 'No model selected';
+  document.querySelector('[data-action="cancelModel"]').hidden = !data.choosingModel;
   get('model-error').textContent = data.modelError || '';
   get('model-error').hidden = !data.modelError;
+  get('website-status').textContent = data.websiteStatus;
+  document.querySelector('[data-action="pairWebsite"]').textContent =
+    data.websitePaired ? 'Replace website connection' : 'Add website connection';
   get('state').textContent = (run?.state || 'No run yet').replaceAll('_', ' ');
   for (const id of ['agents','plan','edits','findings']) get(id).replaceChildren();
   disable('plan', busy || data.applying || data.choosingModel || !data.hasKey || !data.model);
   disable('key', busy || data.applying || data.choosingModel);
   disable('model', busy || data.applying || data.choosingModel || !data.hasKey);
+  disable('pairWebsite', busy || data.applying);
+  disable('disconnectWebsite', busy || data.applying || !data.websitePaired);
   disable('start', busy || run?.state !== 'awaiting_approval');
+  get('assignment-sharing').hidden = !run?.paired || run.state !== 'awaiting_approval';
   disable('stop', !busy || !['planning','running'].includes(run?.state));
   disable('apply', !run?.canApply || data.applying);
   disable('prompts', !run?.events.some(event => event.type === 'corrective_prompt_sent'));

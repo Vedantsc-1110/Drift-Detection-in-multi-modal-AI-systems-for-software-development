@@ -15,6 +15,7 @@ from .monitoring import attach_monitoring, current_version, public_graphs
 from .query_budget import QueryBudget
 from .graph_edges import graph_edges
 from .workbench import attach_workbench
+from .extension_bridge import attach_extension_bridge
 
 DASHBOARD_PATH = Path(__file__).resolve().parent.parent.parent / "dashboard" / "index.html"
 
@@ -433,4 +434,5 @@ def create_app(store, *, data_info: dict | None = None, context_registry=None, i
         attach_context_routes(app, context_registry, shapes=intent_shapes)
     attach_monitoring(app, store, context_registry, EDGE_PROPS, orchestrator=orchestrator)
     attach_workbench(app, store, PREFIXES, browse_values, _iri, EDGE_PROPS, source_root)
+    attach_extension_bridge(app, context_registry, PREFIXES, _iri, EDGE_PROPS, store)
     return app

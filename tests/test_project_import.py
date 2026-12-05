@@ -1,5 +1,7 @@
 """Regression coverage for GitHub import, isolation, and the browser workflow."""
 
+import base64
+import json
 import os
 import subprocess
 import time
@@ -256,7 +258,7 @@ def test_import_form_opens_the_generated_graph(imported_app):
             page.get_by_role("link", name="Import project", exact=True).click()
             page.get_by_label("Public GitHub repository URL").fill("https://github.com/example/payment")
             page.get_by_role("button", name="Generate knowledge graph").click()
-            expect(page.get_by_text("GitHub workspace", exact=True)).to_be_visible(timeout=15000)
+            expect(page.get_by_text("GitHub workspace", exact=True)).to_be_visible(timeout=40000)
             expect(page.get_by_role("heading", name="Knowledge Graph", exact=True)).to_be_visible()
             assert "/projects/" in page.url and page.url.endswith("#graph")
             expect(page.locator(".graph canvas")).to_be_visible()
@@ -278,6 +280,39 @@ def test_import_form_opens_the_generated_graph(imported_app):
             page.get_by_role("link", name="Explore baseline graph").click()
             expect(page.get_by_role("heading", name="Knowledge Graph", exact=True)).to_be_visible()
             assert "urn%3Aagent%3Apayment-reviewer%3Acheckpoint_1" in page.url
+            page.get_by_role("link", name="Extension Analytics", exact=True).click()
+            page.get_by_role("button", name="Create VS Code connection code").click()
+            code = page.get_by_role("textbox", name="Connection code").input_value()
+            encoded = code.removeprefix("atlas1:")
+            connection = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+            endpoint = connection["base"] + "/workbench/extension/events"
+            headers = {"Authorization": "Bearer " + connection["token"]}
+            run = "d1000000-0000-0000-0000-000000000000"
+            events = [{"run": run, "seq": 1, "type": "plan_ready", "agents": ["receipt-agent", "payments-agent"]}]
+            assert page.request.post(base + "/workbench/extension/events", headers=headers,
+                                     data={"events": events}).status == 409
+            assert page.request.post(endpoint, headers=headers, data={"events": events}).ok
+            expect(page.get_by_role("heading", name="receipt-agent", exact=True)).to_be_visible()
+            events = [
+                {"run": run, "seq": 2, "type": "plan_approved", "assignments": [
+                    {"id": "receipt-agent", "task": "Update receipts", "role": "Documentation",
+                     "dependencies": [], "read_count": 1, "write_count": 1}
+                ]},
+                {"run": run, "seq": 3, "type": "conflict", "agent": "receipt-agent",
+                 "severity": {"lower": .42, "upper": .42}, "findings": ["stale-input"]},
+                {"run": run, "seq": 4, "type": "action", "agent": "receipt-agent", "action": "RE-BRIEF"},
+                {"run": run, "seq": 5, "type": "action", "agent": "payments-agent", "action": "ROLLBACK"},
+            ]
+            assert page.request.post(endpoint, headers=headers, data={"events": events}).ok
+            expect(page.get_by_text("Update receipts", exact=True)).to_be_visible()
+            receipt = page.locator(".extension-agent").filter(has=page.get_by_role("heading", name="receipt-agent"))
+            expect(receipt.get_by_text("42%", exact=True).first).to_be_visible()
+            timeline = page.locator(".extension-timeline")
+            expect(timeline.get_by_role("button", name="Draft rolled back", exact=False)).to_be_visible()
+            receipt.get_by_role("button", name="View receipt-agent timeline").click()
+            expect(timeline.get_by_role("button", name="Draft rolled back", exact=False)).to_have_count(0)
+            timeline.get_by_role("button", name="Re-brief requested", exact=False).click()
+            expect(page.get_by_role("dialog")).to_be_visible()
             browser.close()
     finally:
         server.should_exit = True

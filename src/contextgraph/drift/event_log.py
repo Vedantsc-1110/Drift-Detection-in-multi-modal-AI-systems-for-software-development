@@ -123,7 +123,7 @@ class ContextEventLog:
         return {"event_id": event_id, "timestamp": stamp, "state": event.removeprefix("remediation_"),
                 "error": detail.get("error")}
 
-    def read(self, *, limit=50, after=None, before=None, kind=None, agent=None):
+    def read(self, *, limit=50, after=None, before=None, kind=None, agent=None, run=None):
         filters, values = [], []
         for clause, value in (("id > ?", after), ("id < ?", before), ("event = ?", kind)):
             if value is not None:
@@ -132,6 +132,9 @@ class ContextEventLog:
         if agent is not None:
             filters.append("EXISTS (SELECT 1 FROM json_each(detail, '$.agents') WHERE key = ?)")
             values.append(agent)
+        if run is not None:
+            filters.append("json_extract(detail, '$.run') = ?")
+            values.append(run)
         where = " WHERE " + " AND ".join(filters) if filters else ""
         order = "ASC" if after is not None else "DESC"
         with _connection(self.path) as connection:

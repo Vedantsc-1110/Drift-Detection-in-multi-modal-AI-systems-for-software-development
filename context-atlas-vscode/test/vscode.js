@@ -15,6 +15,7 @@ exports.run = async function run() {
   const manifest = extension.packageJSON;
   assert.equal(manifest.contributes.viewsContainers.secondarySidebar[0].id, "context-atlas-agents");
   assert.equal(manifest.contributes.views["context-atlas-agents"][0].type, "webview");
+  assert.ok((await vscode.commands.getCommands()).includes("contextAtlasAgents.addConnection"));
   await vscode.commands.executeCommand("contextAtlasAgents.sidebar.focus");
   await vscode.commands.executeCommand("contextAtlasAgents.open");
   assert.ok(!vscode.window.visibleTextEditors.length, "Opening the sidebar should leave the editor area alone.");
@@ -22,6 +23,8 @@ exports.run = async function run() {
   const panel = html();
   assert.match(panel, /Enter Gemini API key/);
   assert.match(panel, /password box at the top of VS Code/);
+  assert.match(panel, /Add website connection/);
+  assert.match(panel, /Cancel model check/);
   assert.match(panel, /Agents find the relevant files in your open project/);
   assert.match(panel, />Draft plan</);
   const script = panel.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];

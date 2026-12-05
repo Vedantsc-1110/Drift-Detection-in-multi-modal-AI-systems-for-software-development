@@ -159,6 +159,17 @@ summary { cursor: pointer; color: var(--cyan) }
 .split-diff pre { margin: 5px 0; border-color: #315345 }
 .split-diff pre:first-child { border-color: #563b48 }
 .table-wrap { overflow: auto }
+.extension-agent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr)); gap: 12px }
+.extension-agent { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #0e192b }
+.extension-agent-heading, .extension-stage-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px }
+.extension-task { white-space: normal; overflow-wrap: anywhere; margin: 10px 0; line-height: 1.45 }
+.extension-agent-scores { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px }
+.extension-agent-scores > div { padding: 8px; background: #15243a; border-radius: 7px }
+.extension-agent-scores p { margin-bottom: 4px }
+.extension-timeline { display: grid; gap: 14px; border-inline-start: 2px solid #294360; padding-inline-start: 12px }
+.extension-stage { display: grid; min-width: 0; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 9px }
+.extension-stage-heading { justify-content: flex-start }
+.extension-stage-heading .tag { margin-inline-start: auto }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px }
 td, th { border-bottom: 1px solid var(--line); padding: 9px 8px; vertical-align: top }
 th { color: var(--muted); font-weight: 650 }

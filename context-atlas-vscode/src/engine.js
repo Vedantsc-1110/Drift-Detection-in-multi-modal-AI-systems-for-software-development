@@ -87,7 +87,7 @@ function severity(findings) {
     criticality: codes.has("protected-contract") ? 1 : .5,
     breakage: codes.has("protected-contract") ? 1 : 0,
     directness: 1,
-    assumption: codes.has("stale-input") ? 1 : 0,
+    assumption: codes.has("stale-input") || codes.has("graph-context-changed") ? 1 : 0,
     constraint: codes.has("protected-contract") || codes.has("out-of-scope") ? 1 : 0,
     conflicting: codes.has("duplicate-edit") || codes.has("peer-conflict") ? 1 : 0
   };
@@ -120,7 +120,7 @@ function normalizeScope(scope) {
 
 class Run {
   constructor({prompt, scope, provider, readFiles, journal = () => {}, saveCheckpoint = async () => {},
-    loadCheckpoint = async (_agent, checkpoint) => checkpoint, checkDraft = () => {}}) {
+    loadCheckpoint = async (_agent, checkpoint) => checkpoint, checkDraft = () => {}, website = null}) {
     this.id = randomUUID();
     this.prompt = prompt;
     this.scope = normalizeScope(scope);
@@ -130,6 +130,7 @@ class Run {
     this.saveCheckpoint = saveCheckpoint;
     this.loadCheckpoint = loadCheckpoint;
     this.checkDraft = checkDraft;
+    this.website = website;
     this.controller = new AbortController();
     this.events = [];
     this.prompts = [];
@@ -159,7 +160,9 @@ class Run {
     if (!this.prompt.trim() || this.prompt.length > 12_000) throw Error("Enter an original task of up to 12,000 characters.");
     this.state = "planning";
     this.event("planning_started", {model: this.provider.model, files: this.scope.readable.length});
+    const graph = await this.graphContext([]);
     this.plan = inspectPlan(await this.request("plan", {originalTask: this.prompt,
+      graphVersion: graph?.version,
       readable: this.scope.readable, writable: this.scope.writable, discover: Boolean(this.scope.discover),
       inventoryTruncated: Boolean(this.scope.inventoryTruncated),
       protectedFiles: [...new Set(this.scope.contracts.map(rule => rule.path))]}), this.scope);
@@ -182,6 +185,28 @@ class Run {
     return current;
   }
 
+  async graphContext(paths) {
+    return this.website ? this.website.graph(paths, this.controller.signal) : null;
+  }
+
+  graphSignature(graph) {
+    return graph && hash(JSON.stringify([graph.facts, graph.truncated]));
+  }
+
+  async validateGraph() {
+    if (!this.website) return;
+    for (const agent of this.agents.filter(item => item.state === "accepted")) {
+      const latest = await this.graphContext(agent.graphPaths);
+      if (this.graphSignature(latest) !== agent.graphSignature) {
+        const findings = [{code: "graph-context-changed", path: "(project context graph)"}];
+        this.stale.push("(project context graph)");
+        this.event("graph_context_changed", {agent: agent.id, graph_version: latest.version});
+        this.event("conflict", {agent: agent.id, findings, severity: severity(findings), graph_version: latest.version});
+        throw Error("The project's graph facts changed after review. Draft a new plan before applying.");
+      }
+    }
+  }
+
   async checkpoint(agent, content) {
     const record = sealCheckpoint(content);
     await this.saveCheckpoint(agent.id, record);
@@ -199,11 +224,15 @@ class Run {
     let offeredSemanticRepair = Boolean(correction);
     while (true) {
       const input = await this.snapshot(paths);
+      const graph = await this.graphContext(paths);
+      if (graph) this.event("graph_context_loaded", {agent: agent.id, graph_version: graph.version,
+        factCount: graph.facts.length});
       const facts = byPath([...paths].map(path => [path, this.accepted.get(path)?.content ?? input[path]]));
       const observed = byPath(paths.map(path => [path, hash(input[path])]));
       const request = {originalTask: this.prompt, criteria: this.plan.criteria,
         assignment: {id: agent.id, role: agent.role, task: agent.task, steps: agent.steps, writes: agent.writes},
-        approvedSourceData: facts, protectedSignatures: this.scope.contracts.filter(rule => paths.includes(rule.path)),
+        approvedSourceData: facts, websiteGraphContext: graph,
+        protectedSignatures: this.scope.contracts.filter(rule => paths.includes(rule.path)),
         correction};
       if (correction) {
         this.prompts.push({agent: agent.id, action: correction.action, request});
@@ -230,7 +259,7 @@ class Run {
       }
       if (!findings.length && !offeredSemanticRepair && agent.repairs < 2 && draft.edits.length) {
         const review = await this.request("review", {originalTask: this.prompt, criteria: this.plan.criteria,
-          assignment: request.assignment, proposals: draft.edits});
+          assignment: request.assignment, proposals: draft.edits, websiteGraphContext: graph});
         const cited = review.concerns.filter(item => this.plan.criteria[item.criterion] && item.quote.trim() &&
           draft.edits.some(edit => edit.path === item.path && edit.content.includes(item.quote)));
         if (cited.length) {
@@ -250,6 +279,12 @@ class Run {
         for (const path of paths.filter(path => hash(current[path]) !== hash(latest[path]))) {
           findings.push({code: "stale-input", path});
         }
+        const latestGraph = await this.graphContext(paths);
+        if (this.graphSignature(graph) !== this.graphSignature(latestGraph)) {
+          findings.push({code: "graph-context-changed", path: "(project context graph)",
+            previous: graph.version, next: latestGraph.version});
+          this.event("graph_context_changed", {agent: agent.id, graph_version: latestGraph.version});
+        }
       }
       if (!findings.length) {
         if (correction?.action === "RE-PLAN" && (!draft.steps.length || JSON.stringify(draft.steps) === JSON.stringify(agent.steps))) {
@@ -261,8 +296,10 @@ class Run {
           for (const edit of draft.edits) this.accepted.set(edit.path, {...edit, agent: agent.id, before: input[edit.path]});
           agent.steps = steps;
           agent.observed = observed;
+          agent.graphPaths = paths;
+          agent.graphSignature = this.graphSignature(graph);
           agent.state = "accepted";
-          this.event("agent_accepted", {agent: agent.id, paths: draft.edits.map(edit => edit.path)});
+          this.event("agent_accepted", {agent: agent.id, paths: draft.edits.map(edit => edit.path), severity: severity([])});
           return;
         }
       }
@@ -285,7 +322,8 @@ class Run {
         return;
       }
       if (action !== "ROLLBACK") {
-        const invalid = new Set(findings.map(item => item.path));
+        const invalid = new Set(findings.some(item => item.code === "graph-context-changed")
+          ? agent.writes : findings.map(item => item.path));
         const reusable = draft.edits.filter(edit => agent.writes.includes(edit.path) && !invalid.has(edit.path));
         retained = {...retained, edits: [...retained.edits.filter(edit => !reusable.some(item => item.path === edit.path)), ...reusable]};
         await this.checkpoint(agent, retained);
@@ -297,14 +335,17 @@ class Run {
     }
   }
 
-  async execute() {
+  async execute({shareAssignments = false} = {}) {
     if (this.state !== "awaiting_approval") throw Error("There is no approved plan to run.");
     this.state = "running";
     const baseline = await this.snapshot(this.paths);
     for (const rule of this.scope.contracts) {
       if (!baseline[rule.path]?.includes(rule.text)) throw Error("A protected signature was absent from " + rule.path);
     }
-    this.event("plan_approved");
+    this.event("plan_approved", shareAssignments ? {
+      assignments: this.agents.map(({id, role, task, dependsOn, reads, writes}) =>
+        ({id, role, task, dependencies: dependsOn, read_count: reads.length, write_count: writes.length}))
+    } : {});
     await this.runQueuedAgents();
     let result = await this.reviewTeam();
     if (this.reopenForTeamConcern(result.concerns)) {
@@ -318,7 +359,7 @@ class Run {
       ...item, id: index + 1, cited: this.cited(item), resolution: null
     }));
     for (const item of this.semanticFindings) {
-      this.event("review_required", {finding: item.id, criterion: item.criterion,
+      this.event("review_required", {finding: item.id, criterion: item.criterion, agent: this.accepted.get(item.path)?.agent,
         path: this.accepted.has(item.path) ? item.path : undefined, cited: item.cited,
         severity: severity([{code: "semantic-review"}])});
     }

@@ -5,7 +5,7 @@ const NAV = [
     ["extraction", "Extraction Studio", "layers"], ["graph", "Knowledge Graph", "graph"]]],
   ["Operations", [["agents", "Agent Monitoring", "users"], ["drift", "Drift Detection", "pulse"],
     ["impact", "Impact Analysis", "route"], ["remediation", "Remediation Center", "shield"],
-    ["events", "Event Timeline", "clock"]]],
+    ["events", "Event Timeline", "clock"], ["extension", "Extension Analytics", "chart"]]],
   ["Research", [["evaluation", "Evaluation", "chart"]]]
 ];
 const ICONS = {
@@ -30,6 +30,7 @@ let activeRoute;
 let stream;
 let streamTimer;
 let shared;
+let extensionRefresh;
 let inspectorSelection = 0;
 
 const h = (tag, cls, ...children) => {
@@ -153,6 +154,7 @@ function ready() {
         clearTimeout(streamTimer);
         streamTimer = setTimeout(() => {
           if (["overview", "events"].includes(activeRoute) && !$("inspector").open) render(false);
+          if (activeRoute === "extension") extensionRefresh?.();
         }, 600);
       };
     }
@@ -1052,6 +1054,221 @@ async function evaluationView(root) {
         reviewRow("Strict graph validation", strict.validation.shacl_conforms ? "The strict reference fixture passed SHACL." :
           "The strict reference fixture failed SHACL graph constraints.")))));
 }
+
+const EXTENSION_MILESTONES = {
+  planning_started: "Planning started", plan_ready: "Agent assignments proposed", plan_approved: "Plan approved",
+  planning_failed: "Planning failed", plan_files_unavailable: "Planned files unavailable",
+  agent_started: "Agent started work", agent_accepted: "Draft accepted after checks", agent_failed: "Agent could not finish",
+  agent_blocked: "Agent paused for a failed dependency", conflict: "Drift found", cancelled: "Run cancelled",
+  review_required: "Human review requested", review_resolved: "Review concern resolved", review_ready: "Draft ready for review",
+  run_failed: "Run failed", changes_applied: "Reviewed edits applied", apply_failed: "Apply blocked",
+  corrective_prompt_sent: "Corrective prompt sent", corrective_response_received: "Revised draft received",
+  graph_context_loaded: "Graph facts supplied to agent", graph_context_changed: "Relevant graph facts changed"
+};
+const EXTENSION_ACTIONS = {
+  "RE-BRIEF": "Re-brief requested", "RE-PLAN": "Re-plan requested", ROLLBACK: "Draft rolled back",
+  TERMINATE: "Agent terminated"
+};
+const EXTENSION_FINDINGS = {
+  "stale-input": "Source changed while the agent was working",
+  "graph-context-changed": "Relevant context graph facts changed",
+  "out-of-scope": "Proposed change exceeded the assignment",
+  "duplicate-edit": "The draft edited the same file twice",
+  "peer-conflict": "The draft conflicted with another agent’s work",
+  "protected-contract": "A protected signature would change",
+  "semantic-review": "The review found a possible mismatch with the task"
+};
+const EXTENSION_STAGES = [
+  ["Planning and context", "branch", new Set(["planning_started", "plan_ready", "plan_approved",
+    "planning_failed", "plan_files_unavailable", "agent_started", "graph_context_loaded"])],
+  ["Drift and recovery", "route", new Set(["conflict", "action", "graph_context_changed",
+    "corrective_prompt_sent", "corrective_response_received", "agent_blocked"])],
+  ["Review and outcome", "shield", new Set(["agent_accepted", "agent_failed", "review_required", "review_resolved",
+    "review_ready", "changes_applied", "run_failed", "cancelled", "apply_failed"])]
+];
+
+function extensionTitle(detail) {
+  return (detail.type === "action" && EXTENSION_ACTIONS[detail.action]) || EXTENSION_MILESTONES[detail.type] || titleCase(detail.type);
+}
+
+function extensionSeverity(score) {
+  if (!score) return "Not assessed";
+  return score.lower === score.upper ? pct(score.upper) : pct(score.lower) + "–" + pct(score.upper);
+}
+
+function extensionEvent(item) {
+  const detail = item.detail;
+  const findings = (detail.findings || []).map(code => EXTENSION_FINDINGS[code] || words(code));
+  const note = [detail.agent, ...findings, detail.severity ? extensionSeverity(detail.severity) + " severity" : "",
+    detail.fact_count != null ? number(detail.fact_count) + " graph facts" : "", showTime(detail.client_time || item.timestamp)]
+    .filter(Boolean).join(" · ");
+  return row(extensionTitle(detail), note, () => inspect(extensionTitle(detail), () => h("div", "stack",
+    facts([["Agent", detail.agent || "Run-wide"], ["Action", detail.action], ["Severity",
+      detail.severity ? extensionSeverity(detail.severity) : null], ["Graph version", detail.graph_version],
+      ["Graph facts supplied", detail.fact_count], ["Recovery attempt", detail.attempt],
+      ["From VS Code", showTime(detail.client_time)], ["Recorded by website", showTime(item.timestamp)]]),
+    findings.length ? h("ul", "", findings.map(finding => h("li", "", finding))) : null,
+    raw("Audit event", item))));
+}
+
+function extensionTimeline(events, agent, expanded) {
+  const ordered = events.filter(item => !agent || item.detail.agent === agent).sort((a, b) => a.detail.seq - b.detail.seq);
+  if (!ordered.length) return empty("No milestones recorded for this selection.");
+  return h("div", "extension-timeline", EXTENSION_STAGES.map(([title, glyph, types]) => {
+    const items = ordered.filter(item => types.has(item.detail.type));
+    if (!items.length) return null;
+    const older = items.length > 5 ? rawDirectory("Show earlier " + title.toLowerCase() + " milestones",
+      rows(items.slice(0, -5), extensionEvent, ""), expanded.has(title)) : null;
+    if (older) older.addEventListener("toggle", () => older.open ? expanded.add(title) : expanded.delete(title));
+    return h("section", "extension-stage", h("div", "extension-stage-heading", icon(glyph), h("h3", "", title),
+      tag(number(items.length))), older, rows(items.slice(-5), extensionEvent, ""));
+  }));
+}
+
+function recoveryChips(actions) {
+  const counts = {};
+  for (const {action} of actions) if (action) counts[action] = (counts[action] || 0) + 1;
+  return Object.keys(counts).length ? h("div", "chiplist", Object.entries(counts).map(([action, count]) =>
+    tag((EXTENSION_ACTIONS[action] || "Recovery action") + " · " + count, action === "TERMINATE" ? "critical" : "warn"))) : null;
+}
+
+function extensionAgentCard(name, state, detail, selectAgent) {
+  const assignment = detail.assignment;
+  return h("article", "extension-agent", h("div", "extension-agent-heading", h("h3", "", name),
+    tag(titleCase(state), {started: "info", recovering: "warn", accepted: "good", terminated: "critical", failed: "critical"}[state])),
+    assignment?.role && h("p", "meta", assignment.role),
+    h("p", "extension-task", assignment?.task || "Assignment text was not shared."),
+    h("div", "extension-agent-scores",
+      h("div", "", h("p", "meta", "Latest severity"), h("strong", "", extensionSeverity(detail.severity))),
+      h("div", "", h("p", "meta", "Highest observed"), h("strong", "", extensionSeverity(detail.peak_severity)))),
+    facts([["Depends on", assignment?.dependencies?.length ? assignment.dependencies.join(", ") : assignment ? "None" : null],
+      ["Planned reads", assignment?.read_count], ["Planned edits", assignment?.write_count],
+      ["Proposed files", detail.proposed_files],
+      ["Graph facts supplied", detail.fact_count], ["Last activity", detail.last_activity ? showTime(detail.last_activity) : null]]),
+    recoveryChips(detail.actions || []),
+    h("div", "actionline", button("View " + name + " timeline", () => selectAgent(name))));
+}
+
+async function extensionView(root) {
+  const {overview} = await ready();
+  if (!root.isConnected) return;
+  const analytics = h("div", "stack", busy("Loading recent extension activity…"));
+  const codeBox = h("div", "stack");
+  const pairStatus = h("p", "meta");
+  pairStatus.setAttribute("role", "status");
+  const pair = button("Create VS Code connection code", async () => {
+    pair.disabled = true;
+    try {
+      const response = await read("/workbench/extension/pair", {}, {method: "POST"});
+      const code = "atlas1:" + btoa(JSON.stringify({base: location.origin + workspaceBase, token: response.token}))
+        .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+      const control = h("input", "mono");
+      control.readOnly = true;
+      control.value = code;
+      const copy = button("Copy connection code", async () => {
+        try {
+          await navigator.clipboard.writeText(control.value);
+          pairStatus.textContent = "Copied. In VS Code, click Add website connection, paste the code, and press Enter.";
+        } catch {
+          control.focus();
+          control.select();
+          pairStatus.textContent = "Copy the selected text, then paste it into Context Atlas Agents in VS Code.";
+        }
+      });
+      codeBox.replaceChildren(field("Connection code", control, true), copy);
+      pairStatus.textContent = "This code connects VS Code to this workspace. Treat it as private.";
+    } catch (problem) { pairStatus.textContent = problem.message; }
+    finally { pair.disabled = false; }
+  });
+  root.replaceChildren(heading("Extension Analytics", "Watch the agents that Context Atlas creates in VS Code and see how they respond to drift."),
+    panel("Connect VS Code", "Open the matching project in VS Code. The extension can use relevant facts from this workspace's graph.",
+      overview.version ? h("div", "stack", pair, pairStatus, codeBox) :
+        h("div", "stack", empty("Import a project or open a versioned context store to connect the extension."),
+          link("Import project", "import"))),
+    panel("Live extension activity", "Inspect agent assignments, scores, and decisions from paired VS Code sessions in this workspace.", analytics));
+  let sequence = 0;
+  let selectedRun = "";
+  let selectedAgent = "";
+  let current;
+  const expanded = new Set();
+  const runChooser = select([["", "Follow latest run"]], "");
+  const agentChooser = select([["", "All agents"]], "");
+  const timeline = h("div", "stack");
+  runChooser.addEventListener("change", () => {
+    selectedRun = runChooser.value;
+    selectedAgent = "";
+    expanded.clear();
+    refresh();
+  });
+  agentChooser.addEventListener("change", () => selectAgent(agentChooser.value));
+
+  function selectAgent(agent) {
+    selectedAgent = agent;
+    agentChooser.value = agent;
+    drawTimeline();
+    timeline.scrollIntoView({block: "nearest"});
+  }
+
+  function drawTimeline() {
+    timeline.replaceChildren(extensionTimeline(current.events, selectedAgent, expanded));
+  }
+
+  function renderActivity(data) {
+    const run = data.run;
+    if (!run) {
+      analytics.replaceChildren(empty("No extension activity recorded. Pair VS Code and start an agent run."));
+      return;
+    }
+    if (current?.run?.id !== run.id) {
+      selectedAgent = "";
+      expanded.clear();
+    }
+    current = data;
+    const agents = Object.entries(run.agents);
+    if (!Object.hasOwn(run.agents, selectedAgent)) selectedAgent = "";
+    const choices = [["", "Follow latest run"], ...data.runs.map(item => [item.id,
+      item.id.slice(0, 8) + " · " + showTime(item.started_at || item.last_seen)])];
+    if (selectedRun && !choices.some(([id]) => id === selectedRun)) choices.push([selectedRun, selectedRun.slice(0, 8)]);
+    runChooser.replaceChildren(...choices.map(([value, label]) => new Option(label, value)));
+    runChooser.value = selectedRun;
+    agentChooser.replaceChildren(new Option("All agents", ""), ...agents.map(([name]) => new Option(name, name)));
+    agentChooser.value = selectedAgent;
+    const recoveries = Object.values(run.agent_details).flatMap(item => item.actions || []);
+    analytics.replaceChildren(h("div", "toolbar", field("Run", runChooser)),
+      h("div", "metrics",
+        metric("Agents", number(agents.length), "Agents reported for this run.", "users"),
+        metric("Running agents", number(agents.filter(([, state]) => ["started", "recovering"].includes(state)).length),
+          "Agents working or recovering from drift.", "pulse"),
+        metric("Drift findings", number(run.conflicts), "Recorded conflicts, including findings that require review.", "route"),
+        metric("Recovery actions", number(run.actions), "Re-briefs, re-plans, rollbacks, and terminations.", "shield")),
+      recoveryChips(recoveries),
+      facts([["Run ID", run.id], ["Run status", extensionTitle({type: run.state})], ["Gemini model", run.model],
+        ["Graph version", run.graph_version], ["Files inventoried", run.inventory_files], ["Files proposed", run.proposed_files],
+        ["Review items", run.review_items], ["Files applied", run.applied_files], ["Last event", showTime(run.last_seen)]]),
+      h("h3", "", "Agents and assignments"),
+      h("p", "meta", "Latest severity reflects the last recorded check. A range means the evidence did not support a single score."),
+      agents.length ? h("div", "extension-agent-grid", agents.map(([name, state]) =>
+        extensionAgentCard(name, state, run.agent_details[name] || {}, selectAgent))) :
+        empty("The plan has not reported any agents yet."),
+      h("div", "stack", h("div", "extension-agent-heading", h("h3", "", "Agent timeline"), field("Filter timeline by agent", agentChooser)),
+        h("p", "meta", "Milestones are grouped by stage. Select an event to see its evidence and timestamp."), timeline));
+    drawTimeline();
+  }
+
+  async function refresh() {
+    if (!root.isConnected) return;
+    const requested = ++sequence;
+    try {
+      const data = await read("/workbench/extension/activity", {run: selectedRun});
+      if (!root.isConnected || requested !== sequence) return;
+      renderActivity(data);
+    } catch (problem) {
+      if (root.isConnected && requested === sequence) analytics.replaceChildren(error(problem.message, refresh));
+    }
+  }
+  extensionRefresh = refresh;
+  await refresh();
+}
 const IMPORT_STAGES = {
   queued: "Waiting to start",
   fetching: "Fetching the default GitHub branch",
@@ -1148,7 +1365,7 @@ const VIEWS = {overview: overviewView, import: importView, sources: sourcesView,
   agents: agentsView, drift: (root, params) => assessmentPage(root, params, "drift"),
   impact: (root, params) => assessmentPage(root, params, "impact"),
   remediation: (root, params) => assessmentPage(root, params, "remediation"), events: eventView,
-  evaluation: evaluationView};
+  evaluation: evaluationView, extension: extensionView};
 function navigation() {
   const nav = $("navigation");
   for (const [group, sections] of NAV) {

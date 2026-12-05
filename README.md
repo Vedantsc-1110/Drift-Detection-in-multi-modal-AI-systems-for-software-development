@@ -8,6 +8,8 @@ The primary specification is [Context_Project_Proposal_Final.pdf](Context_Projec
 
 Context Atlas Agents runs Gemini-backed agents in VS Code, shows drift and corrective actions, and lets you review proposed edits before applying them. It builds and runs independently of the Python server. [Install, build, and test the VS Code extension](context-atlas-vscode/README.md).
 
+To use the project knowledge graph in VS Code, open **Extension Analytics** in the matching website workspace and copy its connection code into the extension. The website shows agent activity, severity and recovery actions as they arrive. [Pair the website and extension](context-atlas-vscode/README.md#connect-the-website-and-extension).
+
 ## Install
 
 Use Python 3.14 and Git to reproduce the Windows acceptance environment. The research inventory additionally uses a JDK supporting Java source-file execution. Install on a machine that can fetch the pinned packages and spaCy model, or use an approved offline package mirror.

@@ -37,4 +37,6 @@ flowchart LR
 
 Historical context and agent snapshots are named graphs with stable identifiers. Current source partitions can be replaced when publishing a new version. The version journal and append-only event log retain publication, assessment, delivery, execution and acknowledgment as separate records. The trusted-local server can open historical graphs explicitly and supports SSE replay by event cursor.
 
+The optional VS Code bridge uses an expiring token scoped to a versioned workspace. It returns bounded facts from the current immutable graph for an agent's declared source paths. The extension compares those facts during execution and before applying a draft. Extension telemetry is stored as distinct audit events and displayed in **Extension Analytics** through the existing SSE stream.
+
 The historical Order path remains a separately invoked research baseline. Root scripts, older graph artifacts and compatibility tests are its consumers. Retaining that path preserves reproducibility. [Graph and compatibility details](contract-graph.md)

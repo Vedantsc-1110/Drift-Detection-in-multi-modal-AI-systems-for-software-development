@@ -1,6 +1,11 @@
 """HTTP contract regressions for persisted monitoring and SPARQL."""
 
+import shutil
+import subprocess
+from pathlib import Path
+
 import pytest
+import httpx
 from fastapi.testclient import TestClient
 from git import Actor, Repo
 
@@ -10,6 +15,7 @@ from contextgraph.contract_store import ContractStore
 from contextgraph.drift.orchestration import Orchestrator
 from contextgraph.drift.registry import ContextRegistry
 from scripts.demo_drift_orchestration import JAVA, run_demo
+from tests.test_command_center import _start_server
 
 
 @pytest.fixture
@@ -81,6 +87,104 @@ def test_monitoring_reads_real_orchestration_records(runtime):
         specs = api.get("/context/specifications").json()["specifications"]
         assert [(item["id"], item["status"]) for item in specs] == [("audit-trace", "validated")]
         assert "The system shall retain audit events." in api.get("/context/specifications/audit-trace").json()["turtle"]
+
+
+def test_extension_pairing_reads_project_graph_and_deduplicates_activity(runtime):
+    store, registry, demo, _ = runtime
+    route = "/workbench/extension"
+    with TestClient(create_app(store, context_registry=registry)) as api:
+        assert api.post(route + "/pair", headers={"Origin": "https://other.example"}).status_code == 403
+        assert api.post(route + "/context", json={"paths": ["Payment.java"]}).status_code == 401
+        token = api.post(route + "/pair").json()["token"]
+        headers = {"Authorization": "Bearer " + token}
+        response = api.post(route + "/context", headers=headers, json={"paths": ["Payment.java"]})
+        assert response.status_code == 200, response.text
+        graph = response.json()
+        assert graph["version"] == demo["manifest"]
+        assert any(item["object"] == "TransactionResult" for item in graph["facts"])
+        assert all(item["source"] == "file:///Payment.java" for item in graph["facts"])
+        assert api.post(route + "/context", headers=headers, json={"paths": ["../Payment.java"]}).status_code == 400
+        first = {"run": "a1000000-0000-0000-0000-000000000000", "seq": 1, "type": "plan_ready",
+                 "agents": ["developer", "docs"]}
+        conflict = {"run": first["run"], "seq": 2, "type": "conflict", "agent": "developer",
+                    "severity": {"lower": 0.375, "upper": 0.375}, "findings": ["graph-context-changed"]}
+        assignment = {"id": "developer", "role": "Developer", "task": "Update the payment contract",
+                      "dependencies": ["docs"], "read_count": 2, "write_count": 1}
+        approved = {"run": first["run"], "seq": 3, "type": "plan_approved", "assignments": [assignment]}
+        action = {"run": first["run"], "seq": 4, "type": "action", "agent": "developer", "action": "RE-BRIEF"}
+        for _ in range(2):
+            assert api.post(route + "/events", headers=headers,
+                            json={"events": [first, conflict, approved, action]}).status_code == 200
+        assert api.post(route + "/events", headers=headers,
+                        json={"events": [{**conflict, "prompt": "private"}]}).status_code == 422
+        assert api.post(route + "/events", headers=headers,
+                        json={"events": [{**first, "assignments": [assignment]}]}).status_code == 422
+        result = api.get(route + "/activity").json()
+        assert len(result["events"]) == 4
+        assert result["run"]["agents"] == {"developer": "recovering", "docs": "planned"}
+        assert result["run"]["conflicts"] == result["run"]["actions"] == 1
+        developer = result["run"]["agent_details"]["developer"]
+        assert developer["assignment"] == assignment
+        assert developer["severity"] == {"lower": 0.375, "upper": 0.375}
+        assert developer["actions"][0]["action"] == "RE-BRIEF"
+        assert api.get("/context/events/" + str(result["events"][0]["id"])).json()["detail"]["action"] == "RE-BRIEF"
+        accepted = {"run": first["run"], "seq": 5, "type": "agent_accepted", "agent": "developer",
+                    "severity": {"lower": 0, "upper": 0}}
+        assert api.post(route + "/events", headers=headers, json={"events": [accepted]}).status_code == 200
+        result = api.get(route + "/activity", params={"run": first["run"]}).json()
+        developer = result["run"]["agent_details"]["developer"]
+        assert developer["severity"]["upper"] == 0 and developer["peak_severity"]["upper"] == 0.375
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required for extension-to-website integration")
+def test_running_extension_engine_links_local_website_with_mocked_model(runtime):
+    store, registry, _, _ = runtime
+    server, thread, base = _start_server(create_app(store, context_registry=registry))
+    route = base + "/workbench/extension"
+    try:
+        token = httpx.post(route + "/pair").json()["token"]
+        program = """
+            const assert = require('node:assert/strict');
+            const {Run} = require('./src/engine');
+            const {WebsiteBridge} = require('./src/website');
+            (async () => {
+              const bridge = new WebsiteBridge({base: process.argv[1], token: process.argv[2]});
+              const path = 'Payment.java';
+              const run = new Run({prompt: 'Document the current return type', website: bridge,
+                scope: {readable: [path], writable: ['notes.md'], contracts: []},
+                readFiles: async paths => Object.fromEntries(paths.map(file => [file, file === path ? 'source' : null])),
+                journal: row => bridge.enqueue(row),
+                provider: {async generate(kind, input) {
+                  if (kind === 'plan') return {criteria: ['Record return type'], agents: [{id: 'documenter',
+                    role: 'documentation', task: 'read return type', steps: ['inspect'], reads: [path],
+                    writes: ['notes.md'], dependsOn: []}]};
+                  if (kind === 'review') return {concerns: []};
+                  const fact = input.websiteGraphContext.facts.find(fact => fact.predicate.endsWith('/returnType'));
+                  assert.equal(fact.object, 'TransactionResult');
+                  return {summary: 'done', steps: ['inspect'], edits: [{path: 'notes.md', content: fact.object}]};
+                }}});
+              try {
+                await run.prepare();
+                await run.execute({shareAssignments: true});
+                assert.equal(run.accepted.get('notes.md').content, 'TransactionResult');
+                for (let i = 0; bridge.pending.length && i < 50; i++) await new Promise(resolve => setTimeout(resolve, 100));
+                assert.equal(bridge.pending.length, 0, 'Telemetry queue did not drain');
+              } finally { bridge.close(); }
+            })().catch(error => { console.error(error); process.exitCode = 1; });
+        """
+        extension = Path(__file__).resolve().parents[1] / "context-atlas-vscode"
+        result = subprocess.run(["node", "-e", program, base, token], cwd=extension, text=True,
+                                capture_output=True, timeout=25, check=False)
+        assert result.returncode == 0, result.stderr
+        activity = httpx.get(route + "/activity").json()
+        assert activity["runs"][0]["agents"] == {"documenter": "accepted"}
+        assert activity["runs"][0]["state"] == "review_ready"
+        assert activity["run"]["agent_details"]["documenter"]["assignment"]["task"] == "read return type"
+        assert activity["run"]["agent_details"]["documenter"]["fact_count"] > 0
+        assert "TransactionResult" not in str(activity)
+    finally:
+        server.should_exit = True
+        thread.join(10)
 
 
 def test_manual_trigger_uses_a_new_committed_change(runtime):

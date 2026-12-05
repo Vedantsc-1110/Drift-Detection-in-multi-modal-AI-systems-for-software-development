@@ -4,10 +4,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
+const {setTimeout: delay} = require("node:timers/promises");
 const path = require("node:path");
 const {Run, validPath, severity, inspectPlan, sealCheckpoint, openCheckpoint} = require("../src/engine");
 const {Gemini} = require("../src/provider");
 const {fileLocation, readApproved} = require("../src/workspace");
+const {decodeConnection, telemetry, WebsiteBridge} = require("../src/website");
 
 const assignment = (id, file, dependsOn = [], reads = [file]) =>
   ({id, role: "Developer", task: "Update the approved target", steps: ["Original plan"], reads, writes: [file], dependsOn});
@@ -18,7 +20,7 @@ const plan = {criteria, agents: [assignment("developer", "api.js"), assignment("
 const fixed = "function score(user) { return 42; }";
 const draft = (path, content, steps = ["Original plan"]) => ({summary: "proposed", steps, edits: [{path, content}]});
 
-function fixture(work, {review = () => ({concerns: []}), proposed = plan, onCheckpoint, loadCheckpoint} = {}) {
+function fixture(work, {review = () => ({concerns: []}), proposed = plan, onCheckpoint, loadCheckpoint, website} = {}) {
   const files = {"api.js": "function score(user) { return 0; }", "docs.md": "Old docs", "test.js": "Old test"};
   const calls = [];
   const provider = {model: "fixture", async generate(kind, input, signal) {
@@ -29,7 +31,7 @@ function fixture(work, {review = () => ({concerns: []}), proposed = plan, onChec
   }};
   const run = new Run({prompt: "Keep API and update scoring", scope, provider,
     readFiles: async paths => Object.fromEntries(paths.map(key => [key, files[key] ?? null])),
-    saveCheckpoint: onCheckpoint, loadCheckpoint});
+    saveCheckpoint: onCheckpoint, loadCheckpoint, website});
   return {run, calls, files};
 }
 
@@ -192,6 +194,77 @@ test("workspace discovery plans from the inventory and reads only the plan's fil
     {discover: true, readable, writable: []}), /scope/);
 });
 
+test("agent receives a corrective prompt grounded in changed website graph facts", async () => {
+  let version = "git-first";
+  const website = {async graph(paths) { return {version,
+    facts: paths.includes("api.js") ? [{object: version === "git-first" ? "Old contract" : "New contract"}] : [],
+    truncated: false}; }};
+  const {run} = fixture(({assignment, correction, websiteGraphContext}) => {
+    if (assignment.id === "docs") return draft("docs.md", "Updated documentation");
+    if (!correction) {
+      assert.equal(websiteGraphContext.facts[0].object, "Old contract");
+      version = "git-second";
+      return draft("api.js", "function score(user) { return 'Old contract'; }");
+    }
+    assert.equal(correction.action, "RE-BRIEF");
+    assert.equal(correction.findings[0].code, "graph-context-changed");
+    assert.equal(websiteGraphContext.facts[0].object, "New contract");
+    return draft("api.js", "function score(user) { return 'New contract'; }");
+  }, {website});
+  await run.prepare();
+  await run.execute();
+  assert.match(run.accepted.get("api.js").content, /New contract/);
+  assert.equal(run.events.filter(event => event.type === "conflict").length, 1);
+  await run.validateGraph();
+  version = "git-first";
+  await assert.rejects(run.validateGraph(), /changed after review/);
+  assert.equal(run.canApply, false);
+});
+
+test("pairing accepts only local workspace URLs and sends allowlisted event fields", async () => {
+  const token = "a".repeat(43);
+  const encode = base => "atlas1:" + Buffer.from(JSON.stringify({base, token})).toString("base64url");
+  assert.throws(() => decodeConnection(encode("http://example.com:8017")), /local Context Atlas/);
+  assert.throws(() => decodeConnection(encode("http://localhost:8017/other")), /local Context Atlas/);
+  const connection = decodeConnection(encode("http://127.0.0.1:8017/projects/" + "a".repeat(32)));
+  const event = {run: "run-id", seq: 2, type: "conflict", agent: "developer", severity: {lower: .3, upper: .6},
+    findings: [{code: "stale-input", path: "private.js"}], prompt: "private text", paths: ["private.js"]};
+  const clean = telemetry(event);
+  assert.deepEqual(clean.findings, ["stale-input"]);
+  assert.ok(!JSON.stringify(clean).includes("private"));
+  let sent;
+  const bridge = new WebsiteBridge(connection, () => {}, async (_url, options) => {
+    assert.equal(options.redirect, "error");
+    assert.equal(options.headers.Authorization, "Bearer " + token);
+    sent = JSON.parse(options.body);
+    return Response.json({accepted: 1});
+  });
+  bridge.enqueue(event);
+  await bridge.flush();
+  bridge.close();
+  assert.deepEqual(sent, {events: [clean]});
+  assert.equal(bridge.pending.length, 0);
+  await assert.rejects(bridge.graph([]), /connection for this run was closed/);
+});
+
+test("approved assignments and scores are shared without source paths or raw prompts", async () => {
+  const {run} = fixture(({assignment}) => draft(assignment.writes[0],
+    assignment.id === "developer" ? fixed : "Updated docs"));
+  await run.prepare();
+  assert.equal(telemetry(run.events.find(event => event.type === "plan_ready")).assignments, undefined);
+  await run.execute({shareAssignments: true});
+  const approved = telemetry(run.events.find(event => event.type === "plan_approved"));
+  assert.equal(approved.assignments[0].task, "Update the approved target");
+  assert.equal(approved.assignments[0].read_count, 1);
+  assert.ok(!JSON.stringify(approved).includes("api.js"));
+  assert.equal(telemetry({...approved, assignments: [{...approved.assignments[0],
+    task: "-----BEGIN PRIVATE KEY-----"}]}).assignments[0].task, undefined);
+  const accepted = telemetry(run.events.find(event => event.type === "agent_accepted"));
+  assert.deepEqual(accepted.severity, {lower: 0, upper: 0});
+  assert.equal(accepted.file_count, 1);
+  assert.equal(accepted.paths, undefined);
+});
+
 test("file scope rejects traversal, reserved paths, unsaved buffers and likely credentials", async () => {
   for (const unsafe of ["../a", ".env", "a/.git/config", "NUL.txt", "test.js.", "a/secret.pem", "x\\y", "/absolute"]) {
     assert.equal(validPath(unsafe), false, unsafe);
@@ -264,4 +337,20 @@ test("Gemini stops retrying confirmed daily limits and reports the provider's lo
     : Response.json({candidates: [{finishReason: "STOP", content: {parts: [{text: '{"ready":true}'}]}}]});
   assert.deepEqual(await client.generate("probe", {}), {ready: true});
   assert.equal(calls, 3);
+});
+
+test("model discovery observes cancellation across pages and reports long quota delays immediately", async () => {
+  let calls = 0;
+  const client = new Gemini("key", "gemini-text", async (_url, options) => {
+    if (++calls === 1) return Response.json({models: [], nextPageToken: "next"});
+    await delay(500, undefined, {signal: options.signal});
+    return Response.json({models: []});
+  });
+  await assert.rejects(client.models(AbortSignal.timeout(60)), {name: "TimeoutError"});
+  assert.equal(calls, 2);
+  const blocked = new Gemini("key", "gemini-text", async () => new Response("", {
+    status: 429, headers: {"retry-after": "10"}
+  }));
+  await assert.rejects(blocked.models(), /429.*wait of 10 seconds/);
+  await assert.rejects(blocked.generate("probe", {}), /429.*wait of 10 seconds/);
 });
